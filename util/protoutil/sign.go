@@ -1,10 +1,9 @@
 package protoutil
 
 import (
-	"crypto"
 	"crypto/ed25519"
-	"crypto/sha512"
 
+	"github.com/hdevalence/ed25519consensus"
 	"github.com/thruputchain/lib-go/libxdr"
 	proto "github.com/thruputchain/thruput-protocol-go"
 	"github.com/xdrpp/goxdr/xdr"
@@ -36,14 +35,11 @@ func (s *signer) VerifyXdr(m libxdr.XdrMarshaler, value xdr.XdrType, sig proto.S
 	return VerifyXdr(m, s.Signer().Public_key, value, sig)
 }
 
+// SignBytes signs msg with plain Ed25519 (RFC 8032, no pre-hash), the scheme
+// scpd signs SCP envelopes with.
 func SignBytes(secretKey proto.ValidatorSecretKey, msg []byte) proto.Signature {
-
-	msgHash := sha512.Sum512(msg)
 	privKey := ed25519.PrivateKey(secretKey.Ed25519()[:])
-	signatureBytes, err := privKey.Sign(nil, msgHash[:], crypto.SHA512)
-	if err != nil {
-		panic(err)
-	}
+	signatureBytes := ed25519.Sign(privKey, msg)
 
 	var signature proto.Signature
 	signature.Scheme = proto.Ed25519
@@ -57,14 +53,16 @@ func SignXdr(m libxdr.XdrMarshaler, secretKey proto.ValidatorSecretKey, value xd
 	return SignBytes(secretKey, bb.Bytes())
 }
 
+// VerifyBytes verifies a plain Ed25519 signature under the ZIP-215 rules: the
+// cofactored equation, with non-canonical point encodings accepted. scpd
+// (ed25519-zebra) and hogd verify under the same rules, so every node accepts
+// exactly the same signatures. crypto/ed25519's Verify is cofactorless and
+// rejects some signatures ZIP-215 accepts, so it must not be used here.
 func VerifyBytes(pubKey proto.ValidatorPublicKey, msg []byte, signature []byte) bool {
 	if pubKey.Scheme != proto.Ed25519 {
 		return false
 	}
-
-	msgHash := sha512.Sum512(msg)
-	err := ed25519.VerifyWithOptions(pubKey.Ed25519()[:], msgHash[:], signature, &ed25519.Options{Hash: crypto.SHA512})
-	return err == nil
+	return ed25519consensus.Verify(pubKey.Ed25519()[:], msg, signature)
 }
 
 func VerifyXdr(m libxdr.XdrMarshaler, pubKey proto.ValidatorPublicKey, value xdr.XdrType, sig proto.Signature) bool {
