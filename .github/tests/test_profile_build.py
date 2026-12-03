@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def install_command(root, profile, heap=False):
     """The cargo install line build_scpd.sh runs for a profile."""
     install_root = root / ".scpd"
-    args = ["+1.96.0", "install", "--locked", "--force", "--version", "2.0.0",
+    args = ["+1.96.0", "install", "--locked", "--force", "--version", "3.0.0",
             "--root", str(install_root), "--target-dir", str(install_root / "target")]
     if profile == "debug":
         args.append("--debug")
