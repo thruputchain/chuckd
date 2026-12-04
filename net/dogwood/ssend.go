@@ -165,7 +165,7 @@ func (x *SendStream) Send(ctx context.Context, pkg libmem.BorrowedValue[*proto.D
 				Pkg:    *pkg.Value(),
 			}
 			env := proto.DogwoodDeliveryEnvelope{
-				Signature: protoutil.SignXdr(x.parent.m, x.parent.discovery.SecretKey(), &delivery),
+				Signature: protoutil.SignDogwoodDelivery(x.parent.discovery.SecretKey(), &delivery),
 				Delivery:  delivery,
 			}
 
