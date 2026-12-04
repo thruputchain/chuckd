@@ -92,6 +92,12 @@ func rustManifestPath(t *testing.T) string {
 	if manifestPath == "" {
 		t.Fatalf("set %s to the Cargo.toml of a thruputchain/scp checkout", scpManifestEnvVar)
 	}
+	// cargo runs in the manifest's directory, where a relative path would
+	// resolve differently, so pass it an absolute one.
+	manifestPath, err := filepath.Abs(manifestPath)
+	if err != nil {
+		t.Fatalf("could not resolve %s: %v", scpManifestEnvVar, err)
+	}
 	if _, err := os.Stat(manifestPath); err != nil {
 		t.Fatalf("could not find rust cargo manifest at %s: %v", manifestPath, err)
 	}
