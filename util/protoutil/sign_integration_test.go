@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -14,6 +13,15 @@ import (
 
 const rustSignInteropEnvVar = "RUN_CHUCKD_RUST_INTEROP_TEST"
 
+// scpManifestEnvVar names the Cargo.toml of a thruputchain/scp checkout, whose
+// thruput-scp-util crate signs SCP envelopes for scpd.
+const scpManifestEnvVar = "SCP_MANIFEST_PATH"
+
+// TestVerifyBytesAcceptsRustSignBytes checks that VerifyBytes accepts what
+// scp_util's sign_bytes produces. Run it with
+//
+//	RUN_CHUCKD_RUST_INTEROP_TEST=1 SCP_MANIFEST_PATH=/path/to/scp/Cargo.toml \
+//	    go test ./util/protoutil -run TestVerifyBytesAcceptsRustSignBytes
 func TestVerifyBytesAcceptsRustSignBytes(t *testing.T) {
 	if os.Getenv(rustSignInteropEnvVar) != "1" {
 		t.Skipf("set %s=1 to run this integration test", rustSignInteropEnvVar)
@@ -57,14 +65,14 @@ func rustSignFixture(t *testing.T, seed string, msg []byte) rustFixture {
 		"--manifest-path",
 		manifestPath,
 		"-p",
-		"scp_util",
-		"--bin",
+		"thruput-scp-util",
+		"--example",
 		"sign_bytes_fixture",
 		"--",
 		seed,
 		msgHex,
 	)
-	cmd.Dir = filepath.Dir(filepath.Dir(manifestPath))
+	cmd.Dir = filepath.Dir(manifestPath)
 
 	output, err := cmd.CombinedOutput()
 	if err != nil {
@@ -80,13 +88,16 @@ func rustSignFixture(t *testing.T, seed string, msg []byte) rustFixture {
 func rustManifestPath(t *testing.T) string {
 	t.Helper()
 
-	_, filename, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("failed to locate current test file path")
+	manifestPath := os.Getenv(scpManifestEnvVar)
+	if manifestPath == "" {
+		t.Fatalf("set %s to the Cargo.toml of a thruputchain/scp checkout", scpManifestEnvVar)
 	}
-
-	chuckdRoot := filepath.Clean(filepath.Join(filepath.Dir(filename), "..", ".."))
-	manifestPath := filepath.Join(chuckdRoot, "scp", "Cargo.toml")
+	// cargo runs in the manifest's directory, where a relative path would
+	// resolve differently, so pass it an absolute one.
+	manifestPath, err := filepath.Abs(manifestPath)
+	if err != nil {
+		t.Fatalf("could not resolve %s: %v", scpManifestEnvVar, err)
+	}
 	if _, err := os.Stat(manifestPath); err != nil {
 		t.Fatalf("could not find rust cargo manifest at %s: %v", manifestPath, err)
 	}

@@ -14,6 +14,7 @@ require (
 
 require (
 	github.com/dustin/go-humanize v1.0.1
+	github.com/hdevalence/ed25519consensus v0.2.0
 	github.com/prometheus/client_golang v1.22.0
 	github.com/thruputchain/lib-go v0.0.0-20261126040027-82d97ee5cc61
 	github.com/thruputchain/thruput-protocol-go v0.0.0-20261124200148-1c3686327e44
@@ -28,6 +29,7 @@ require (
 )
 
 require (
+	filippo.io/edwards25519 v1.2.0 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/cenkalti/backoff/v5 v5.0.3 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
