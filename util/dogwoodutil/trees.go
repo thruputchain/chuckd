@@ -51,6 +51,9 @@ func DecodeTree(nodes proto.DogwoodTree) (*Tree, error) {
 
 	var root *Tree
 	var stack []open
+	// How many nodes the open nodes' children still need: the sum of their
+	// pending counts.
+	owed := 0
 	seen := make(map[proto.ValidatorID]struct{}, len(nodes))
 
 	for i, node := range nodes {
@@ -61,11 +64,21 @@ func DecodeTree(nodes proto.DogwoodTree) (*Tree, error) {
 			return nil, fmt.Errorf("route tree names validator %x twice", node.Node)
 		}
 		seen[node.Node] = struct{}{}
-		// Bounds the allocation below by the input's length.
-		if rest := len(nodes) - i - 1; uint64(node.Num_children) > uint64(rest) {
-			return nil, fmt.Errorf("route tree node %d has %d children, but only %d nodes follow it",
-				i, node.Num_children, rest)
+
+		// This node fills one of the owed places, and its own children must
+		// fit in the nodes after it alongside the places still owed. So every
+		// child place reserved below is a node of the input, and all of them
+		// together come to fewer than len(nodes): a count checked only against
+		// the nodes after it would let descending counts (n-1, n-2, ..., 0)
+		// reserve n²/2 places.
+		if i > 0 {
+			owed--
 		}
+		if rest := len(nodes) - i - 1; uint64(owed)+uint64(node.Num_children) > uint64(rest) {
+			return nil, fmt.Errorf("route tree node %d has %d children, but of the %d nodes after it, %d are owed to earlier nodes",
+				i, node.Num_children, rest, owed)
+		}
+		owed += int(node.Num_children)
 
 		t := &Tree{Node: node.Node, Children: make([]*Tree, 0, node.Num_children)}
 		if len(stack) == 0 {

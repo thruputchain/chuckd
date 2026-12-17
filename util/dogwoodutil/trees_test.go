@@ -2,6 +2,7 @@ package dogwoodutil
 
 import (
 	"encoding/hex"
+	"runtime"
 	"testing"
 
 	"github.com/thruputchain/lib-go/libxdr"
@@ -126,6 +127,11 @@ func TestDecodeTree_Rejects(t *testing.T) {
 			{Node: vid(1), Num_children: ^proto.DogwoodInt32(0)},
 			{Node: vid(2)},
 		},
+		"more children than the nodes not owed": {
+			{Node: vid(1), Num_children: 2},
+			{Node: vid(2), Num_children: 1},
+			{Node: vid(3)},
+		},
 		"validator twice": {
 			{Node: vid(1), Num_children: 2},
 			{Node: vid(2)},
@@ -140,6 +146,33 @@ func TestDecodeTree_Rejects(t *testing.T) {
 		if _, err := DecodeTree(nodes); err == nil {
 			t.Errorf("%s: decoded", name)
 		}
+	}
+}
+
+// Descending counts (n-1, n-2, ..., 0) pass a check of each count against the
+// nodes after it, but would reserve n²/2 child places before the tree turned
+// out not to close. DecodeTree must reject them having reserved no more than
+// the input's length.
+func TestDecodeTree_DescendingCountsAllocateLinearly(t *testing.T) {
+	const n = 10_000
+	nodes := make(proto.DogwoodTree, n)
+	for i := range nodes {
+		nodes[i].Node[0], nodes[i].Node[1] = byte(i), byte(i>>8)
+		nodes[i].Num_children = proto.DogwoodInt32(n - 1 - i)
+	}
+
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	_, err := DecodeTree(nodes)
+	runtime.ReadMemStats(&after)
+
+	if err == nil {
+		t.Fatal("decoded descending counts")
+	}
+	// n²/2 pointers would be about 400 MB; the input is 360 KB.
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 16<<20 {
+		t.Fatalf("allocated %d bytes rejecting %d nodes", allocated, n)
 	}
 }
 
