@@ -16,9 +16,12 @@ import (
 	proto "github.com/thruputchain/thruput-protocol-go"
 )
 
+// StreamProcessor takes the packages of deliveries, after their source and
+// signature check out. A package is one chunk of a transmission of the given
+// type: its delivery's route type.
 type StreamProcessor interface {
 	VerifyPackage(proto.ValidatorID, *proto.DogwoodPackage) error
-	OnReceive(proto.ValidatorID, *proto.DogwoodPackage)
+	OnReceive(proto.ValidatorID, proto.DogwoodTransmissionType, *proto.DogwoodPackage)
 }
 
 type StreamReceiver struct {
@@ -67,21 +70,41 @@ func (r *StreamReceiver) Deliver(ctx context.Context, env proto.DogwoodDeliveryE
 
 func (r *StreamReceiver) process(ctx context.Context, env proto.DogwoodDeliveryEnvelope) {
 
+	source := env.Delivery.Source_id
+
+	// Before anything else: the source is a validator we know, and it signed
+	// the delivery.
+	v, ok := r.discovery.LookupValidator(source)
+	if !ok {
+		liblog.Infof(ctx, "dropping delivery from unknown source %v", protoutil.VIDString(source))
+		return
+	}
+	if !protoutil.VerifyDogwoodDelivery(v.Public_key, &env.Delivery, env.Signature) {
+		liblog.Infof(ctx, "dropping delivery: unsupported public key scheme or invalid signature")
+		return
+	}
+
 	//XXX(DoS): slash the source?
-	if err := r.proc.VerifyPackage(env.Delivery.Stream.Source_id, &env.Delivery.Pkg); err != nil {
+	if err := r.proc.VerifyPackage(source, &env.Delivery.Pkg); err != nil {
 		liblog.Errorf(ctx, "dropping delivery due to invalid package: %v", err)
 		return
 	}
 
-	// recover route
+	// recover route; a delivery whose route is faulty or unknown is still
+	// received, but not forwarded
 	var route NavRoute
 
-	switch {
-	case env.Delivery.Route.Route_tree != nil:
-		nodes := *env.Delivery.Route.Route_tree
+	switch env.Delivery.Route.Type {
+	case proto.DogwoodTransmissionRoute:
+		nodes := *env.Delivery.Route.Route_tree()
 		t, err := dogwoodutil.DecodeTree(nodes)
 		if err != nil {
 			liblog.Errorf(ctx, "received delivery with faulty route: %v", err)
+			break
+		}
+		if !protoutil.ValidatorIDEqual(t.Node, source) {
+			liblog.Errorf(ctx, "received delivery from %v with a route rooted at %v",
+				protoutil.VIDString(source), protoutil.VIDString(t.Node))
 			break
 		}
 		downstream, ok := t.FindChildren(r.discovery.SelfID())
@@ -89,20 +112,11 @@ func (r *StreamReceiver) process(ctx context.Context, env proto.DogwoodDeliveryE
 			break
 		}
 		route = NavRoute{Hash: dogwoodutil.Hash(r.m, nodes), Downstream: downstream}
-	case env.Delivery.Route.Route_hash != nil:
-		route, _ = r.nav.LookupRoute(ctx, *env.Delivery.Route.Route_hash)
+	case proto.DogwoodTransmissionPayload:
+		route, _ = r.nav.LookupRoute(ctx, source, *env.Delivery.Route.Route_hash())
 	}
 
-	// verify signature, if coming from a known validator
-	// XXX(SECURITY): should we verify regardless who its from?
-	if v, ok := r.discovery.LookupValidator(env.Delivery.Stream.Source_id); ok {
-		if !protoutil.VerifyDogwoodDelivery(v.Public_key, &env.Delivery, env.Signature) {
-			liblog.Infof(ctx, "dropping delivery: unsupported public key scheme or invalid signature")
-			return
-		}
-	}
-
-	r.proc.OnReceive(env.Delivery.Stream.Source_id, &env.Delivery.Pkg)
+	r.proc.OnReceive(source, env.Delivery.Route.Type, &env.Delivery.Pkg)
 
 	var wg sync.WaitGroup
 	wg.Add(len(route.Downstream))

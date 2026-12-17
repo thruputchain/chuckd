@@ -53,6 +53,7 @@ type partialTransmission struct {
 	parent  *TransmissionReceiver
 	key     transmissionKey
 	arrived time.Time // first chunk arrival
+	typ     proto.DogwoodTransmissionType
 	header  proto.DogwoodTransmission
 	//
 	lk       sync.Mutex
@@ -156,14 +157,14 @@ func (x *TransmissionReceiver) VerifyPackage(from proto.ValidatorID, pkg *proto.
 	return nil
 }
 
-func (x *TransmissionReceiver) OnReceive(from proto.ValidatorID, pkg *proto.DogwoodPackage) {
+func (x *TransmissionReceiver) OnReceive(from proto.ValidatorID, typ proto.DogwoodTransmissionType, pkg *proto.DogwoodPackage) {
 
 	key := transmissionKey{
 		ValidatorID:           from,
 		DogwoodTransmissionID: pkg.Transmission.Transmission_id,
 	}
 
-	par, err := x.getPartial(key, pkg.Transmission)
+	par, err := x.getPartial(key, typ, pkg.Transmission)
 	if err != nil {
 		liblog.Errorf(x.ctx, "partial transmission: %v", err)
 		return
@@ -184,6 +185,7 @@ func (x *TransmissionReceiver) OnReceive(from proto.ValidatorID, pkg *proto.Dogw
 
 func (x *TransmissionReceiver) getPartial(
 	key transmissionKey,
+	typ proto.DogwoodTransmissionType,
 	transmission proto.DogwoodTransmission,
 ) (*partialTransmission, error) {
 
@@ -196,7 +198,7 @@ func (x *TransmissionReceiver) getPartial(
 			transmission.Num_parity_sheaves <= 0 ||
 			transmission.Max_bytes_per_chunk <= 0 ||
 			transmission.Num_payload_bytes <= 0 ||
-			transmission.Num_payload_bytes > 1e9 {
+			transmission.Num_payload_bytes > proto.KDogwoodMaxPayloadBytes {
 			return nil, fmt.Errorf("invalid transmission parameters")
 		}
 		regime := magnolia.MkRegime(
@@ -210,6 +212,7 @@ func (x *TransmissionReceiver) getPartial(
 			parent:   x,
 			key:      key,
 			arrived:  now,
+			typ:      typ,
 			header:   transmission,
 			latest:   now,
 			decoder:  dec,
@@ -217,7 +220,9 @@ func (x *TransmissionReceiver) getPartial(
 		}
 		x.partial[key] = p
 	} else {
-		if transmission != p.header {
+		// Every chunk of a transmission comes with the same header, and along
+		// the same kind of route.
+		if typ != p.typ || transmission != p.header {
 			return nil, fmt.Errorf("corrupt transmission")
 		}
 	}
@@ -258,7 +263,7 @@ func (x *partialTransmission) Place(sheafIndex int, chunkIndex int, chunk []byte
 		return
 	}
 
-	x.parent.receiveQ <- receivedTransmission{key: x.key, typ: x.header.Type, pay: pay}
+	x.parent.receiveQ <- receivedTransmission{key: x.key, typ: x.typ, pay: pay}
 }
 
 func (x *partialTransmission) place(sheafIndex int, chunkIndex int, chunk []byte) (pay []byte, decoded bool) {

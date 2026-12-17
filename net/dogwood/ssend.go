@@ -2,7 +2,6 @@ package dogwood
 
 import (
 	"context"
-	"math/rand"
 	"sync"
 
 	"github.com/thruputchain/chuckd/net/discovery"
@@ -17,7 +16,6 @@ import (
 
 type StreamSender struct {
 	// systems
-	rand      *rand.Rand
 	discovery discovery.Discovery
 	nav       *Navigator
 	caller    Caller
@@ -26,21 +24,20 @@ type StreamSender struct {
 	sendWorkers libflow.SubmitWorkerPool
 	// state
 	lk      sync.Mutex
-	streams map[proto.DogwoodStream]*SendStream
+	streams map[*SendStream]struct{}
 }
 
+// SendStream sends the chunks of one sheaf of a transmission along one route.
 type SendStream struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	parent *StreamSender
-	stream proto.DogwoodStream
 	route  proto.DogwoodRoute
 	nav    NavRoute
 }
 
 func NewStreamSender(
 	ctx context.Context,
-	rand *rand.Rand,
 	discovery discovery.Discovery,
 	nav *Navigator,
 	caller Caller,
@@ -48,13 +45,12 @@ func NewStreamSender(
 ) *StreamSender {
 
 	return &StreamSender{
-		rand:        rand,
 		discovery:   discovery,
 		nav:         nav,
 		caller:      caller,
 		m:           libxdr.NewXdrMarshaler(),
 		sendWorkers: libflow.NewSubmitWorkerPool(ctx, numWorkers),
-		streams:     map[proto.DogwoodStream]*SendStream{},
+		streams:     map[*SendStream]struct{}{},
 	}
 }
 
@@ -74,6 +70,8 @@ func (x *StreamSender) DialOptRoute(ctx context.Context, optRoute *dogwoodutil.T
 	}
 }
 
+// DialRoute opens a stream for a DogwoodRouting, which carries the tree t it
+// travels along. t's root is this node.
 func (x *StreamSender) DialRoute(ctx context.Context, t *dogwoodutil.Tree) (*SendStream, error) {
 
 	nodes := t.Encode()
@@ -83,27 +81,14 @@ func (x *StreamSender) DialRoute(ctx context.Context, t *dogwoodutil.Tree) (*Sen
 		Downstream: downstream,
 	}
 
-	stream := proto.DogwoodStream{
-		Source_id: x.discovery.SelfID(),
-		Stream_id: rand.Uint64(),
-	}
+	route := proto.DogwoodRoute{Type: proto.DogwoodTransmissionRoute}
+	*route.Route_tree() = nodes
 
-	route := proto.DogwoodRoute{
-		Route_hash: nil,
-		Route_tree: &nodes,
-	}
-
-	ss := x.newSendStream(ctx, stream, route, nav)
-
-	x.lk.Lock()
-	defer x.lk.Unlock()
-
-	x.streams[stream] = ss
-
-	return ss, nil
-
+	return x.register(x.newSendStream(ctx, route, nav)), nil
 }
 
+// Dial opens a stream for a payload, which travels along one of the routes
+// this node disseminated earlier, named by its hash.
 func (x *StreamSender) Dial(ctx context.Context) (*SendStream, error) {
 
 	nav, err := x.nav.GetRoute(ctx)
@@ -111,31 +96,23 @@ func (x *StreamSender) Dial(ctx context.Context) (*SendStream, error) {
 		return nil, err
 	}
 
-	stream := proto.DogwoodStream{
-		Source_id: x.discovery.SelfID(),
-		Stream_id: rand.Uint64(),
-	}
+	route := proto.DogwoodRoute{Type: proto.DogwoodTransmissionPayload}
+	*route.Route_hash() = nav.Hash
 
-	route := proto.DogwoodRoute{
-		Route_hash: &nav.Hash,
-		Route_tree: nil,
-	}
+	return x.register(x.newSendStream(ctx, route, nav)), nil
+}
 
-	ss := x.newSendStream(ctx, stream, route, nav)
-
+func (x *StreamSender) register(ss *SendStream) *SendStream {
 	x.lk.Lock()
 	defer x.lk.Unlock()
-
-	x.streams[stream] = ss
-
-	return ss, nil
+	x.streams[ss] = struct{}{}
+	return ss
 }
 
 // stream
 
 func (x *StreamSender) newSendStream(
 	ctx context.Context,
-	stream proto.DogwoodStream,
 	route proto.DogwoodRoute,
 	nav NavRoute,
 ) *SendStream {
@@ -144,14 +121,9 @@ func (x *StreamSender) newSendStream(
 		ctx:    ctx,
 		cancel: cancel,
 		parent: x,
-		stream: stream,
 		route:  route,
 		nav:    nav,
 	}
-}
-
-func (s *SendStream) Stream() proto.DogwoodStream {
-	return s.stream
 }
 
 func (x *SendStream) Send(ctx context.Context, pkg libmem.BorrowedValue[*proto.DogwoodPackage]) {
@@ -160,9 +132,9 @@ func (x *SendStream) Send(ctx context.Context, pkg libmem.BorrowedValue[*proto.D
 		func() {
 
 			delivery := proto.DogwoodDelivery{
-				Stream: x.stream,
-				Route:  x.route,
-				Pkg:    *pkg.Value(),
+				Source_id: x.parent.discovery.SelfID(),
+				Route:     x.route,
+				Pkg:       *pkg.Value(),
 			}
 			env := proto.DogwoodDeliveryEnvelope{
 				Signature: protoutil.SignDogwoodDelivery(x.parent.discovery.SecretKey(), &delivery),
@@ -193,7 +165,7 @@ func (x *SendStream) Close() {
 	x.parent.lk.Lock()
 	defer x.parent.lk.Unlock()
 
-	delete(x.parent.streams, x.stream)
+	delete(x.parent.streams, x)
 }
 
 // stats
