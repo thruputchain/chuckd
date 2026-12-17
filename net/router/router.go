@@ -15,6 +15,6 @@ type Router interface {
 	ChooseCatchupProviders(ctx context.Context, seed int64) []ValidatorPublicInfo
 	Self() ValidatorPublicInfo
 	OurQuorumSet() proto.SCPQuorumSet
-	BuildDogwoodTree(rootVID ValidatorID, maxSize int) *dogwoodutil.LinkedDAGNode
+	BuildDogwoodTree(rootVID ValidatorID, maxSize int) *dogwoodutil.Tree
 	ResolveAddress(ValidatorID) (string, error)
 }

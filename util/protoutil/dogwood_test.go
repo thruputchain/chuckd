@@ -47,7 +47,7 @@ const (
 		"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f" + // stream.source_id
 		"0000000000000007" + // stream.stream_id
 		"00000001" + "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" + // route.route_hash, present
-		"00000000" + // route.route_nodes, absent
+		"00000000" + // route.route_tree, absent
 		"0000000000000009" + // pkg.transmission.transmission_id
 		"00000000" + // pkg.transmission.type: DogwoodTransmissionPayload
 		"0000000000000003" + // pkg.transmission.num_payload_bytes
@@ -104,15 +104,13 @@ func randomDogwoodDelivery(rng *rand.Rand, chunkLen int) proto.DogwoodDelivery {
 	var a, b proto.ValidatorID
 	rng.Read(a[:])
 	rng.Read(b[:])
-	var child proto.DogwoodTreeHash
-	rng.Read(child[:])
-	nodes := proto.DogwoodTreeNodes{
-		{Node: a, Children: []proto.DogwoodTreeHash{child}},
+	nodes := proto.DogwoodTree{
+		{Node: a, Num_children: 1},
 		{Node: b},
 	}
 	return proto.DogwoodDelivery{
 		Stream: proto.DogwoodStream{Source_id: a, Stream_id: rng.Uint64()},
-		Route:  proto.DogwoodRoute{Route_nodes: &nodes},
+		Route:  proto.DogwoodRoute{Route_tree: &nodes},
 		Pkg: proto.DogwoodPackage{
 			Transmission: proto.DogwoodTransmission{
 				Transmission_id:     rng.Uint64(),
@@ -153,7 +151,7 @@ func TestDogwoodDeliverySignVerify(t *testing.T) {
 		"shuffle seed":    func(d *proto.DogwoodDelivery) { d.Pkg.Transmission.Shuffle_seed++ },
 		"stream id":       func(d *proto.DogwoodDelivery) { d.Stream.Stream_id++ },
 		"source id":       func(d *proto.DogwoodDelivery) { d.Stream.Source_id[0] ^= 1 },
-		"route":           func(d *proto.DogwoodDelivery) { (*d.Route.Route_nodes)[1].Node[0] ^= 1 },
+		"route":           func(d *proto.DogwoodDelivery) { (*d.Route.Route_tree)[1].Node[0] ^= 1 },
 		"route form": func(d *proto.DogwoodDelivery) {
 			hash := proto.DogwoodTreeHash{}
 			d.Route = proto.DogwoodRoute{Route_hash: &hash}
@@ -162,8 +160,8 @@ func TestDogwoodDeliverySignVerify(t *testing.T) {
 	for name, tamper := range tampers {
 		tampered := delivery
 		tampered.Pkg.Chunk.Chunk = bytes.Clone(delivery.Pkg.Chunk.Chunk)
-		nodes := proto.DogwoodTreeNodes{(*delivery.Route.Route_nodes)[0], (*delivery.Route.Route_nodes)[1]}
-		tampered.Route.Route_nodes = &nodes
+		nodes := proto.DogwoodTree{(*delivery.Route.Route_tree)[0], (*delivery.Route.Route_tree)[1]}
+		tampered.Route.Route_tree = &nodes
 		tamper(&tampered)
 		if VerifyDogwoodDelivery(publicKey, &tampered, signature) {
 			t.Errorf("%s: accepted the signature over a changed delivery", name)

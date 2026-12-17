@@ -77,8 +77,9 @@ func (r *StreamReceiver) process(ctx context.Context, env proto.DogwoodDeliveryE
 	var route NavRoute
 
 	switch {
-	case env.Delivery.Route.Route_nodes != nil:
-		t, err := dogwoodutil.BuildLinkedDagExpectTree(r.m, *env.Delivery.Route.Route_nodes)
+	case env.Delivery.Route.Route_tree != nil:
+		nodes := *env.Delivery.Route.Route_tree
+		t, err := dogwoodutil.DecodeTree(nodes)
 		if err != nil {
 			liblog.Errorf(ctx, "received delivery with faulty route: %v", err)
 			break
@@ -87,7 +88,7 @@ func (r *StreamReceiver) process(ctx context.Context, env proto.DogwoodDeliveryE
 		if !ok {
 			break
 		}
-		route = NavRoute{Hash: dogwoodutil.TreeHash(r.m, t), Downstream: downstream}
+		route = NavRoute{Hash: dogwoodutil.Hash(r.m, nodes), Downstream: downstream}
 	case env.Delivery.Route.Route_hash != nil:
 		route, _ = r.nav.LookupRoute(ctx, *env.Delivery.Route.Route_hash)
 	}

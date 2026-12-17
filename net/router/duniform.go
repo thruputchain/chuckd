@@ -69,7 +69,7 @@ func (x *dynamicUniformRouter) ChooseCatchupProviders(ctx context.Context, seed 
 	return vs[:1]
 }
 
-func (x *dynamicUniformRouter) BuildDogwoodTree(rootID ValidatorID, maxSize int) *dogwoodutil.LinkedDAGNode {
+func (x *dynamicUniformRouter) BuildDogwoodTree(rootID ValidatorID, maxSize int) *dogwoodutil.Tree {
 	vs := protoutil.SnapshotValidatorIDs(x.discovery.CachedSnapshots())
 	return buildDogwoodTree(x.treeFanOut, rootID, vs, maxSize)
 }
@@ -77,25 +77,25 @@ func (x *dynamicUniformRouter) BuildDogwoodTree(rootID ValidatorID, maxSize int)
 // buildDogwoodTree builds a uniform tree of validators rooted at rootID.
 // At most maxSize nodes are produced (including the root). vs is consumed
 // in the process; rootID is removed from it on entry.
-func buildDogwoodTree(fanOut int, rootID ValidatorID, vs map[proto.ValidatorID]bool, maxSize int) *dogwoodutil.LinkedDAGNode {
+func buildDogwoodTree(fanOut int, rootID ValidatorID, vs map[proto.ValidatorID]bool, maxSize int) *dogwoodutil.Tree {
 	delete(vs, rootID)
-	root := &dogwoodutil.LinkedDAGNode{Node: rootID}
+	root := &dogwoodutil.Tree{Node: rootID}
 	if maxSize <= 1 || len(vs) == 0 {
 		return root
 	}
 	remaining := maxSize - 1 // budget for non-root nodes
-	ch := make(chan *dogwoodutil.LinkedDAGNode, len(vs)+1)
+	ch := make(chan *dogwoodutil.Tree, len(vs)+1)
 	ch <- root
 	for n := range ch {
 		d := min(len(vs), fanOut, remaining)
 		if d <= 0 {
 			break
 		}
-		n.Children = make([]*dogwoodutil.LinkedDAGNode, d)
+		n.Children = make([]*dogwoodutil.Tree, d)
 		for i := range n.Children {
 			for id := range vs {
 				delete(vs, id)
-				n.Children[i] = &dogwoodutil.LinkedDAGNode{Node: id}
+				n.Children[i] = &dogwoodutil.Tree{Node: id}
 				ch <- n.Children[i]
 				remaining--
 				break

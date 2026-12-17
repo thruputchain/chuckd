@@ -57,14 +57,14 @@ func (x *TestRouter) ChooseCatchupProviders(ctx context.Context, seed int64) []p
 	panic("not used")
 }
 
-func (x *TestRouter) BuildDogwoodTree(vid ValidatorID, maxSize int) *dogwoodutil.LinkedDAGNode {
+func (x *TestRouter) BuildDogwoodTree(vid ValidatorID, maxSize int) *dogwoodutil.Tree {
 	return TestTreeLinked(x.trees[TestTreeKey{VID: vid}])
 }
 
-func TestTreeLinked(tt *TestTreeNode) *dogwoodutil.LinkedDAGNode {
-	l := &dogwoodutil.LinkedDAGNode{
+func TestTreeLinked(tt *TestTreeNode) *dogwoodutil.Tree {
+	l := &dogwoodutil.Tree{
 		Node:     protoutil.PublicVID(tt.V),
-		Children: make([]*dogwoodutil.LinkedDAGNode, len(tt.Children)),
+		Children: make([]*dogwoodutil.Tree, len(tt.Children)),
 	}
 	for i, tc := range tt.Children {
 		l.Children[i] = TestTreeLinked(tc)
