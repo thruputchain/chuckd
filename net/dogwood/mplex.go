@@ -64,11 +64,11 @@ func (x *Multiplex) selfString() string {
 	return protoutil.VIDString(protoutil.PublicVID(x.router.Self()))
 }
 
-func (x *Multiplex) DisseminateRoutes(ctx context.Context, ts []*dogwoodutil.LinkedDAGNode) {
+func (x *Multiplex) DisseminateRoutes(ctx context.Context, ts []*dogwoodutil.Tree) {
 	liblog.Debugf(ctx, "dogwood multiplex at %v: disseminating %d routes", x.selfString(), len(ts))
-	rs := make([]proto.DogwoodTreeNodes, len(ts))
+	rs := make([]proto.DogwoodTree, len(ts))
 	for i := range rs {
-		rs[i] = ts[i].TreeNodes(x.mTree)
+		rs[i] = ts[i].Encode()
 	}
 	x.sendRouting(ctx, proto.DogwoodRouting{Routes: rs})
 }
@@ -89,15 +89,15 @@ func (x *Multiplex) receiveRouting(ctx context.Context, p []byte) {
 		return
 	}
 
-	for _, treeNodes := range routing.Routes {
-		linked, err := dogwoodutil.BuildLinkedDagExpectTree(x.mTree, treeNodes)
+	for _, nodes := range routing.Routes {
+		t, err := dogwoodutil.DecodeTree(nodes)
 		if err != nil {
 			liblog.Errorf(ctx, "dogwood multiplex at %v: encountered invalid routing tree: %v", x.selfString(), err)
 			continue
 		}
-		h := dogwoodutil.TreeNodeHash(x.mTree, treeNodes[0])
+		h := dogwoodutil.Hash(x.mTree, nodes)
 		liblog.Tracef(ctx, "dogwood multiplex at %v: caching route %v", x.selfString(), libxdr.HashString(h))
-		x.nav.CacheRoute(ctx, linked)
+		x.nav.CacheRoute(ctx, t)
 	}
 }
 

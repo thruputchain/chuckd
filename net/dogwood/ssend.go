@@ -66,7 +66,7 @@ func (x *StreamSender) NumStreams() int {
 
 func (x *StreamSender) Start(context.Context) {}
 
-func (x *StreamSender) DialOptRoute(ctx context.Context, optRoute *dogwoodutil.LinkedDAGNode) (*SendStream, error) {
+func (x *StreamSender) DialOptRoute(ctx context.Context, optRoute *dogwoodutil.Tree) (*SendStream, error) {
 	if optRoute == nil {
 		return x.Dial(ctx)
 	} else {
@@ -74,11 +74,12 @@ func (x *StreamSender) DialOptRoute(ctx context.Context, optRoute *dogwoodutil.L
 	}
 }
 
-func (x *StreamSender) DialRoute(ctx context.Context, t *dogwoodutil.LinkedDAGNode) (*SendStream, error) {
+func (x *StreamSender) DialRoute(ctx context.Context, t *dogwoodutil.Tree) (*SendStream, error) {
 
+	nodes := t.Encode()
 	downstream, _ := t.FindChildren(x.discovery.SelfID())
 	nav := NavRoute{
-		Hash:       dogwoodutil.TreeHash(x.m, t),
+		Hash:       dogwoodutil.Hash(x.m, nodes),
 		Downstream: downstream,
 	}
 
@@ -87,10 +88,9 @@ func (x *StreamSender) DialRoute(ctx context.Context, t *dogwoodutil.LinkedDAGNo
 		Stream_id: rand.Uint64(),
 	}
 
-	nodes := t.TreeNodes(x.m)
 	route := proto.DogwoodRoute{
-		Route_hash:  nil,
-		Route_nodes: &nodes,
+		Route_hash: nil,
+		Route_tree: &nodes,
 	}
 
 	ss := x.newSendStream(ctx, stream, route, nav)
@@ -117,8 +117,8 @@ func (x *StreamSender) Dial(ctx context.Context) (*SendStream, error) {
 	}
 
 	route := proto.DogwoodRoute{
-		Route_hash:  &nav.Hash,
-		Route_nodes: nil,
+		Route_hash: &nav.Hash,
+		Route_tree: nil,
 	}
 
 	ss := x.newSendStream(ctx, stream, route, nav)
