@@ -58,16 +58,17 @@ func (x *TestRouter) ChooseCatchupProviders(ctx context.Context, seed int64) []p
 }
 
 func (x *TestRouter) BuildDogwoodTree(vid ValidatorID, maxSize int) *dogwoodutil.Tree {
-	return TestTreeLinked(x.trees[TestTreeKey{VID: vid}])
+	return buildTestTree(x.trees[TestTreeKey{VID: vid}])
 }
 
-func TestTreeLinked(tt *TestTreeNode) *dogwoodutil.Tree {
-	l := &dogwoodutil.Tree{
+// buildTestTree returns the route tree that tt describes.
+func buildTestTree(tt *TestTreeNode) *dogwoodutil.Tree {
+	t := &dogwoodutil.Tree{
 		Node:     protoutil.PublicVID(tt.V),
 		Children: make([]*dogwoodutil.Tree, len(tt.Children)),
 	}
 	for i, tc := range tt.Children {
-		l.Children[i] = TestTreeLinked(tc)
+		t.Children[i] = buildTestTree(tc)
 	}
-	return l
+	return t
 }
