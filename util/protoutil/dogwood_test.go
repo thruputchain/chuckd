@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/hex"
 	"math/rand"
+	"slices"
 	"testing"
 
 	"github.com/thruputchain/lib-go/librand"
@@ -18,14 +19,14 @@ func dogwoodVectorDelivery() proto.DogwoodDelivery {
 	for i := range source {
 		source[i] = byte(i)
 	}
-	routeHash := proto.DogwoodTreeHash(bytes.Repeat([]byte{0xaa}, 32))
+	route := proto.DogwoodRoute{Type: proto.DogwoodTransmissionPayload}
+	*route.Route_hash() = proto.DogwoodTreeHash(bytes.Repeat([]byte{0xaa}, 32))
 	return proto.DogwoodDelivery{
-		Stream: proto.DogwoodStream{Source_id: source, Stream_id: 7},
-		Route:  proto.DogwoodRoute{Route_hash: &routeHash},
+		Source_id: source,
+		Route:     route,
 		Pkg: proto.DogwoodPackage{
 			Transmission: proto.DogwoodTransmission{
 				Transmission_id:     9,
-				Type:                proto.DogwoodTransmissionPayload,
 				Num_payload_bytes:   3,
 				Num_payload_sheaves: 1,
 				Num_parity_sheaves:  2,
@@ -39,17 +40,16 @@ func dogwoodVectorDelivery() proto.DogwoodDelivery {
 
 // The known-answer vector, signed with RFC 8032 TEST 1's key. The XDR is
 // written out field by field, so the test also pins what gets hashed. The
-// message and signature were checked over these XDR bytes against the BLAKE3
-// team's Rust blake3 crate and ed25519-zebra, the Ed25519 implementation hogd
-// and scpd use.
+// message and signature were checked over these XDR bytes against the Python
+// blake3 package (bindings to the BLAKE3 team's Rust crate) and pyca/
+// cryptography's Ed25519; the same script reproduces the vector of the
+// delivery format before thruput-protocol#320.
 const (
 	dogwoodVectorXdr = "" +
-		"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f" + // stream.source_id
-		"0000000000000007" + // stream.stream_id
-		"00000001" + "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" + // route.route_hash, present
-		"00000000" + // route.route_tree, absent
+		"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f" + // source_id
+		"00000000" + // route.type: DogwoodTransmissionPayload
+		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" + // route.route_hash
 		"0000000000000009" + // pkg.transmission.transmission_id
-		"00000000" + // pkg.transmission.type: DogwoodTransmissionPayload
 		"0000000000000003" + // pkg.transmission.num_payload_bytes
 		"00000001" + // pkg.transmission.num_payload_sheaves
 		"00000002" + // pkg.transmission.num_parity_sheaves
@@ -58,8 +58,8 @@ const (
 		"00000001" + // pkg.chunk.sheaf_index
 		"00000000" + // pkg.chunk.chunk_index
 		"00000003" + "61626300" // pkg.chunk.chunk: "abc" and one byte of padding
-	dogwoodVectorMessage   = "000f446f67776f6f6444656c6976657279" + "c06c4b6c52dfe2793d4f85e746a64d11c3690be043702c88ad61eea5c6e914f0"
-	dogwoodVectorSignature = "a24eaabc6fe3d23c2006d541bb2b7bd80ec7330d9d28483b24a193e5ce78f134e5ed30ea1159c8b9893dc93897178c501478d5646008a08544ba5ee7ee851500"
+	dogwoodVectorMessage   = "000f446f67776f6f6444656c6976657279" + "d6efc4df3ded4a8edb30c9c8ae6b5ff49cd686a0c3d9d5659665c1dcb0e2e679"
+	dogwoodVectorSignature = "a356d499093183505cbdfa2fcf28290f4baef6a551be003ae3cab83ebc2da65eaa435d3da502327cb0ec4ca8ae52e1d68f48b9ef8f99add882feb40575998909"
 )
 
 func rfc8032Test1SecretKey(t testing.TB) proto.ValidatorSecretKey {
@@ -104,13 +104,14 @@ func randomDogwoodDelivery(rng *rand.Rand, chunkLen int) proto.DogwoodDelivery {
 	var a, b proto.ValidatorID
 	rng.Read(a[:])
 	rng.Read(b[:])
-	nodes := proto.DogwoodTree{
+	route := proto.DogwoodRoute{Type: proto.DogwoodTransmissionRoute}
+	*route.Route_tree() = proto.DogwoodTree{
 		{Node: a, Num_children: 1},
 		{Node: b},
 	}
 	return proto.DogwoodDelivery{
-		Stream: proto.DogwoodStream{Source_id: a, Stream_id: rng.Uint64()},
-		Route:  proto.DogwoodRoute{Route_tree: &nodes},
+		Source_id: a,
+		Route:     route,
 		Pkg: proto.DogwoodPackage{
 			Transmission: proto.DogwoodTransmission{
 				Transmission_id:     rng.Uint64(),
@@ -149,19 +150,17 @@ func TestDogwoodDeliverySignVerify(t *testing.T) {
 		"sheaf index":     func(d *proto.DogwoodDelivery) { d.Pkg.Chunk.Sheaf_index++ },
 		"transmission id": func(d *proto.DogwoodDelivery) { d.Pkg.Transmission.Transmission_id++ },
 		"shuffle seed":    func(d *proto.DogwoodDelivery) { d.Pkg.Transmission.Shuffle_seed++ },
-		"stream id":       func(d *proto.DogwoodDelivery) { d.Stream.Stream_id++ },
-		"source id":       func(d *proto.DogwoodDelivery) { d.Stream.Source_id[0] ^= 1 },
-		"route":           func(d *proto.DogwoodDelivery) { (*d.Route.Route_tree)[1].Node[0] ^= 1 },
-		"route form": func(d *proto.DogwoodDelivery) {
-			hash := proto.DogwoodTreeHash{}
-			d.Route = proto.DogwoodRoute{Route_hash: &hash}
+		"source id":       func(d *proto.DogwoodDelivery) { d.Source_id[0] ^= 1 },
+		"route":           func(d *proto.DogwoodDelivery) { (*d.Route.Route_tree())[1].Node[0] ^= 1 },
+		"route type": func(d *proto.DogwoodDelivery) {
+			d.Route = proto.DogwoodRoute{Type: proto.DogwoodTransmissionPayload}
 		},
 	}
 	for name, tamper := range tampers {
 		tampered := delivery
 		tampered.Pkg.Chunk.Chunk = bytes.Clone(delivery.Pkg.Chunk.Chunk)
-		nodes := proto.DogwoodTree{(*delivery.Route.Route_tree)[0], (*delivery.Route.Route_tree)[1]}
-		tampered.Route.Route_tree = &nodes
+		tampered.Route = proto.DogwoodRoute{Type: proto.DogwoodTransmissionRoute}
+		*tampered.Route.Route_tree() = slices.Clone(*delivery.Route.Route_tree())
 		tamper(&tampered)
 		if VerifyDogwoodDelivery(publicKey, &tampered, signature) {
 			t.Errorf("%s: accepted the signature over a changed delivery", name)

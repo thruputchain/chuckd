@@ -118,20 +118,22 @@ func (nav *Navigator) CacheRoute(ctx context.Context, t *dogwoodutil.Tree) {
 	nav.theirs[h] = &stampedRoute{Stamp: nav.time.Now(), Tree: t}
 }
 
-func (nav *Navigator) LookupRoute(ctx context.Context, h proto.DogwoodTreeHash) (NavRoute, error) {
+// LookupRoute finds the route with hash h that source disseminated. A payload
+// names a route of its own source's, so a route rooted elsewhere is not found.
+func (nav *Navigator) LookupRoute(ctx context.Context, source proto.ValidatorID, h proto.DogwoodTreeHash) (NavRoute, error) {
 
 	nav.lk.Lock()
 	defer nav.lk.Unlock()
 
 	x, ok := nav.theirs[h]
-	if ok {
+	if ok && protoutil.ValidatorIDEqual(x.Tree.Node, source) {
 		nav.routeFound.Add(1)
 		d, _ := x.Tree.FindChildren(nav.self)
 		return NavRoute{Hash: h, Downstream: d}, nil
 	}
 
 	x, ok = nav.ours[h]
-	if ok {
+	if ok && protoutil.ValidatorIDEqual(nav.self, source) {
 		nav.routeFound.Add(1)
 		d, found := x.Tree.FindChildren(nav.self)
 		must.Assert(ctx, found)

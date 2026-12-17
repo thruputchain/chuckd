@@ -2,6 +2,7 @@ package dogwood
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/thruputchain/chuckd/net/router"
 	"github.com/thruputchain/chuckd/util/dogwoodutil"
@@ -53,7 +54,7 @@ loop:
 			liblog.Tracef(ctx, "dogwood multiplex at %v: receiving payload, message size %d", x.selfString(), len(pay))
 			return pay, from, nil
 		case proto.DogwoodTransmissionRoute:
-			x.receiveRouting(ctx, pay)
+			x.receiveRouting(ctx, from, pay)
 			continue loop
 		default: // unknown type
 		}
@@ -75,10 +76,13 @@ func (x *Multiplex) DisseminateRoutes(ctx context.Context, ts []*dogwoodutil.Tre
 
 func (x *Multiplex) sendRouting(ctx context.Context, routing proto.DogwoodRouting) {
 	p := x.mMsg.MarshalXdr(&routing)
-	x.sender.Send(ctx, proto.DogwoodTransmissionRoute, p, true)
+	x.sender.Send(ctx, proto.DogwoodTransmissionRoute, p)
 }
 
-func (x *Multiplex) receiveRouting(ctx context.Context, p []byte) {
+// receiveRouting caches the routes of a DogwoodRouting from source. A source
+// disseminates only trees rooted at itself, so a tree rooted elsewhere is
+// dropped.
+func (x *Multiplex) receiveRouting(ctx context.Context, source proto.ValidatorID, p []byte) {
 	liblog.Tracef(ctx, "dogwood multiplex at %v: receiving routes, message size %d", x.selfString(), len(p))
 
 	routing := proto.DogwoodRouting{}
@@ -95,6 +99,11 @@ func (x *Multiplex) receiveRouting(ctx context.Context, p []byte) {
 			liblog.Errorf(ctx, "dogwood multiplex at %v: encountered invalid routing tree: %v", x.selfString(), err)
 			continue
 		}
+		if !protoutil.ValidatorIDEqual(t.Node, source) {
+			liblog.Errorf(ctx, "dogwood multiplex at %v: dropping a route from %v rooted at %v",
+				x.selfString(), protoutil.VIDString(source), protoutil.VIDString(t.Node))
+			continue
+		}
 		h := dogwoodutil.Hash(x.mTree, nodes)
 		liblog.Tracef(ctx, "dogwood multiplex at %v: caching route %v", x.selfString(), libxdr.HashString(h))
 		x.nav.CacheRoute(ctx, t)
@@ -102,6 +111,10 @@ func (x *Multiplex) receiveRouting(ctx context.Context, p []byte) {
 }
 
 func (x *Multiplex) Send(ctx context.Context, pay libmem.BorrowedBytes) error {
-	x.sender.Send(ctx, proto.DogwoodTransmissionPayload, pay, false)
+	if n := pay.Len(); n < 1 || n > proto.KDogwoodMaxPayloadBytes {
+		pay.Recycle()
+		return fmt.Errorf("dogwood payload of %d bytes, want 1 to %d", n, proto.KDogwoodMaxPayloadBytes)
+	}
+	x.sender.Send(ctx, proto.DogwoodTransmissionPayload, pay)
 	return nil
 }

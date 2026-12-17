@@ -42,15 +42,17 @@ func NewTransmissionSender(
 
 func (x *TransmissionSender) Start(context.Context) {}
 
+// Send sends pay as a transmission of type typ. A payload travels along one of
+// this node's disseminated routes, named by hash, and a DogwoodRouting along a
+// new tree that it carries.
 func (x *TransmissionSender) Send(
 	ctx context.Context,
 	typ proto.DogwoodTransmissionType,
 	pay libmem.BorrowedBytes,
-	genRoute bool,
 ) {
 	x.sendWorkers.Submit(
 		func() {
-			x.send(ctx, typ, pay, genRoute)
+			x.send(ctx, typ, pay)
 		},
 	)
 }
@@ -65,10 +67,9 @@ func (x *TransmissionSender) send(
 	ctx context.Context,
 	typ proto.DogwoodTransmissionType,
 	pay libmem.BorrowedBytes,
-	genRoute bool,
 ) {
 
-	must.Assert(ctx, pay.Len() > 0)
+	must.Assert(ctx, pay.Len() > 0 && pay.Len() <= proto.KDogwoodMaxPayloadBytes)
 
 	regime := CalcRegime(pay.Len())
 
@@ -81,7 +82,6 @@ func (x *TransmissionSender) send(
 	// header
 	transmission := proto.DogwoodTransmission{
 		Transmission_id:     x.genID(),
-		Type:                typ,
 		Num_payload_bytes:   proto.DogwoodInt64(pay.Len()),
 		Num_payload_sheaves: proto.DogwoodInt32(regime.NumPaySheaves),
 		Num_parity_sheaves:  proto.DogwoodInt32(regime.NumParitySheaves),
@@ -95,9 +95,10 @@ func (x *TransmissionSender) send(
 
 	for s := 0; s < enc.NumSheaves(); s++ {
 		var dialed *SendStream
-		if genRoute {
+		switch typ {
+		case proto.DogwoodTransmissionRoute:
 			dialed, err = x.sender.DialRoute(ctx, x.nav.GenRoute(ctx))
-		} else {
+		default:
 			dialed, err = x.sender.Dial(ctx)
 		}
 		if err == nil {

@@ -81,7 +81,7 @@ func NewDogwoodService(
 	)
 
 	x.streamSender = NewStreamSender(
-		ctx, librand.NewRandFrom(rand), discovery, x.nav, x.caller,
+		ctx, discovery, x.nav, x.caller,
 		int(cfg.Stream_sender_worker_count),
 	)
 
