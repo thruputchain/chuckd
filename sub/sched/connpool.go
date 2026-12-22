@@ -180,13 +180,22 @@ func (p *ConnPool) Schedulercoord_propose_block(ctx context.Context, onto proto.
 	return r.Result, r.Err
 }
 
-func (p *ConnPool) Schedulercoord_validate_block(ctx context.Context, onto proto.BlockID, prop proto.Proposal) (proto.SchedulerValidationResult, error) {
+func (p *ConnPool) Schedulercoord_validate_block(ctx context.Context, onto proto.BlockID, input proto.SchedulerValidationInput) (proto.SchedulerValidationResult, error) {
 	reply := make(chan Reply_Schedulercoord_validate_block, 1)
-	r, err := poolCall(p, ctx, p.req, Request_Schedulercoord_validate_block{Reply: reply, Ctx: ctx, Onto: onto, Prop: prop}, reply)
+	r, err := poolCall(p, ctx, p.req, Request_Schedulercoord_validate_block{Reply: reply, Ctx: ctx, Onto: onto, Input: input}, reply)
 	if err != nil {
 		return r.Result, err
 	}
 	return r.Result, r.Err
+}
+
+func (p *ConnPool) Schedulercoord_discard_block(ctx context.Context, id proto.BlockID) error {
+	reply := make(chan Reply_Schedulercoord_discard_block, 1)
+	r, err := poolCall(p, ctx, p.req, Request_Schedulercoord_discard_block{Reply: reply, ID: id}, reply)
+	if err != nil {
+		return err
+	}
+	return r.Err
 }
 
 func (p *ConnPool) Schedulercoord_commit_block(ctx context.Context, id proto.BlockID, value proto.ConsensusValue) (proto.SchedulerCommitOutcome, error) {
@@ -210,15 +219,6 @@ func (p *ConnPool) Schedcoord_get_tip(ctx context.Context) (proto.SchedulerGetTi
 func (p *ConnPool) Schedcoord_load_genesis_configuration(ctx context.Context, gc proto.GenesisConfiguration) (proto.DbSchedResult, error) {
 	reply := make(chan Reply_Schedcoord_load_genesis_configuration, 1)
 	r, err := poolCall(p, ctx, p.req, Request_Schedcoord_load_genesis_configuration{Reply: reply, Ctx: ctx, GC: gc}, reply)
-	if err != nil {
-		return r.Result, err
-	}
-	return r.Result, r.Err
-}
-
-func (p *ConnPool) Schedulercoord_commit_genesis_ceremony(ctx context.Context, request proto.GenesisCeremonyRequest) (proto.GenesisCeremonyResult, error) {
-	reply := make(chan Reply_Schedulercoord_commit_genesis_ceremony, 1)
-	r, err := poolCall(p, ctx, p.req, Request_Schedulercoord_commit_genesis_ceremony{Reply: reply, Ctx: ctx, Request: request}, reply)
 	if err != nil {
 		return r.Result, err
 	}

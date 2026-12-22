@@ -3,12 +3,14 @@ package baton
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/thruputchain/chuckd/sub/baton/batonkit"
 	"github.com/thruputchain/chuckd/system/systemfixed"
 	"github.com/thruputchain/chuckd/util/protoutil"
 	"github.com/thruputchain/chuckd/util/xdrutil"
 	"github.com/thruputchain/lib-go/liblog"
+	"github.com/thruputchain/lib-go/libxdr"
 	"github.com/thruputchain/lib-go/must"
 	proto "github.com/thruputchain/thruput-protocol-go"
 )
@@ -21,10 +23,10 @@ func (b *Baton) validateProposal(
 	value *proto.ConsensusValue,
 ) (proto.BlockID, error) {
 
-	proposal := protoutil.ProposalFromBasis(basis)
-	height := proposal.Header.Block_height
+	input := protoutil.ValidationInput(basis)
+	height := input.Block_height
 
-	numTxs := xdrutil.TokenSizeOfBatch(proposal.Transactions.Signed_hash)
+	numTxs := xdrutil.TokenSizeOfBatch(input.Transactions.Signed_hash)
 
 	eventValidating := batonkit.EventValidating{
 		Onto:           onto,
@@ -51,7 +53,7 @@ func (b *Baton) validateProposal(
 	for {
 		liblog.Debugf(ctx, "scheduler validating: height=%d; value=%s",
 			height, protoutil.ValueDisplay(value))
-		schedValidResult, err := b.handler.Schedulercoord_validate_block(ctx, onto.Id, *proposal)
+		schedValidResult, err := b.handler.Schedulercoord_validate_block(ctx, onto.Id, input)
 		if err != nil {
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				return 0, err
@@ -62,10 +64,18 @@ func (b *Baton) validateProposal(
 		switch schedValidResult.Outcome {
 
 		case proto.SchedulerValidationOK:
+			vblock := schedValidResult.Block()
+			if !protoutil.HeaderEquals(&vblock.Header, &value.Proposal_header) {
+				liblog.Errorf(ctx, "cannot validate, header mismatch: height=%d; value=%s; proposed %s; ours %s",
+					height, protoutil.ValueDisplay(value),
+					rootsDisplay(&value.Proposal_header), rootsDisplay(&vblock.Header))
+				if err := b.handler.Schedulercoord_discard_block(ctx, vblock.Block_id); err != nil {
+					return 0, err
+				}
+				return 0, batonkit.ErrNotValid
+			}
 			liblog.Debugf(ctx, "scheduler validated: height=%d; value=%s",
 				height, protoutil.ValueDisplay(value))
-
-			vblock := schedValidResult.Block()
 
 			cb := &proto.CatchupBlock{
 				Consensus_basis:     *basis,
@@ -78,7 +88,7 @@ func (b *Baton) validateProposal(
 
 			return vblock.Block_id, nil
 
-		case proto.SchedulerValidationInvalid:
+		case proto.SchedulerValidationInvalid, proto.SchedulerValidationMalformed:
 			liblog.Infof(ctx, "scheduler invalidated: height=%d; value=%s",
 				height, protoutil.ValueDisplay(value))
 			return 0, batonkit.ErrNotValid
@@ -156,4 +166,12 @@ func (b *Baton) repairMissingTxs(
 	}
 
 	return nil
+}
+
+// rootsDisplay formats the header fields the scheduler computes by execution.
+func rootsDisplay(h *proto.ProposalHeader) string {
+	return fmt.Sprintf("config=%s txs=%s storage=%s events=%s outbound=%s",
+		libxdr.HashString(h.Config_hash), libxdr.HashString(h.Txs_hash),
+		libxdr.HashString(h.Storage_hash), libxdr.HashString(h.Events_hash),
+		libxdr.HashString(h.Outbound_hash))
 }

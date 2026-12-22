@@ -44,9 +44,12 @@ func driveConn(
 				req.Reply <- Reply_Schedulercoord_propose_block{Result: result, Err: err}
 
 			case Request_Schedulercoord_validate_block:
-				result, err := conn.Schedulercoord_validate_block(queued.Context, req.Onto, req.Prop)
+				result, err := conn.Schedulercoord_validate_block(queued.Context, req.Onto, req.Input)
 				req.Reply <- Reply_Schedulercoord_validate_block{Result: result, Err: err}
 
+			case Request_Schedulercoord_discard_block:
+				err := conn.Schedulercoord_discard_block(queued.Context, req.ID)
+				req.Reply <- Reply_Schedulercoord_discard_block{Err: err}
 			case Request_Schedulercoord_commit_block:
 				outcome, err := conn.Schedulercoord_commit_block(queued.Context, req.ID, req.Value)
 				req.Reply <- Reply_Schedulercoord_commit_block{Outcome: outcome, Err: err}
@@ -58,10 +61,6 @@ func driveConn(
 			case Request_Schedcoord_load_genesis_configuration:
 				result, err := conn.Schedcoord_load_genesis_configuration(queued.Context, req.GC)
 				req.Reply <- Reply_Schedcoord_load_genesis_configuration{Result: result, Err: err}
-
-			case Request_Schedulercoord_commit_genesis_ceremony:
-				result, err := conn.Schedulercoord_commit_genesis_ceremony(queued.Context, req.Request)
-				req.Reply <- Reply_Schedulercoord_commit_genesis_ceremony{Result: result, Err: err}
 
 			case Request_Schedcoord_lookup_transactions:
 				optSTB, err := conn.Schedcoord_lookup_transactions(queued.Context, req.STHB)

@@ -3,6 +3,7 @@ package baton
 import (
 	"context"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -62,6 +63,73 @@ func TestValidateValueRejectsUnsupportedProtocol(t *testing.T) {
 	)
 	if level != scpkit.InvalidValue {
 		t.Fatalf("validation level = %v, want invalid", level)
+	}
+}
+
+// candidateRecorder tracks the candidates validation leaves in the scheduler.
+type candidateRecorder struct {
+	*TestRig
+	validated []proto.BlockID
+	discarded []proto.BlockID
+}
+
+func (r *candidateRecorder) Schedulercoord_validate_block(ctx context.Context, onto proto.BlockID, input proto.SchedulerValidationInput) (proto.SchedulerValidationResult, error) {
+	result, err := r.TestRig.Schedulercoord_validate_block(ctx, onto, input)
+	if err == nil && result.Outcome == proto.SchedulerValidationOK {
+		r.validated = append(r.validated, result.Block().Block_id)
+	}
+	return result, err
+}
+
+func (r *candidateRecorder) Schedulercoord_discard_block(ctx context.Context, id proto.BlockID) error {
+	r.discarded = append(r.discarded, id)
+	return r.TestRig.Schedulercoord_discard_block(ctx, id)
+}
+
+func TestValidationRejectsMismatchedRoots(t *testing.T) {
+	for name, change := range map[string]func(*proto.ProposalHeader){
+		"config":   func(h *proto.ProposalHeader) { h.Config_hash[0] ^= 1 },
+		"outbound": func(h *proto.ProposalHeader) { h.Outbound_hash[0] ^= 1 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, rig, baton, _ := testSetup()
+			recorder := &candidateRecorder{TestRig: rig}
+			baton.handler = recorder
+			block := rig.GenNomination(ctx, 1)
+			rig.AddTxs(ctx, protoutil.Unpack(block.Txs)...)
+			change(&block.ConsensusBasis.Value.Proposal_header)
+			result := make(chan error, 1)
+			go func() {
+				_, err := baton.validateProposal(ctx, rig.GetTip(ctx), &block.ConsensusBasis, &block.ConsensusBasis.Value)
+				result <- err
+			}()
+			_ = rig.ReceiveEvent(ctx).Event.(batonkit.EventValidating)
+			_ = rig.ReceiveEvent(ctx).Event.(batonkit.EventValidated)
+			if err := <-result; err != batonkit.ErrNotValid {
+				t.Fatalf("validation returned %v, want invalid", err)
+			}
+			if len(recorder.validated) != 1 || !slices.Equal(recorder.discarded, recorder.validated) {
+				t.Fatalf("discarded %v, want the rejected candidate %v", recorder.discarded, recorder.validated)
+			}
+		})
+	}
+}
+
+func TestValidationRejectsMalformedProposal(t *testing.T) {
+	ctx, rig, baton, _ := testSetup()
+	block := rig.GenNomination(ctx, 1)
+	rig.AddTxs(ctx, protoutil.Unpack(block.Txs)...)
+	// One transaction with no replay record.
+	block.ConsensusBasis.Proposal_txs.Nondeterministic_data = proto.ParallelBatch{}
+	result := make(chan error, 1)
+	go func() {
+		_, err := baton.validateProposal(ctx, rig.GetTip(ctx), &block.ConsensusBasis, &block.ConsensusBasis.Value)
+		result <- err
+	}()
+	_ = rig.ReceiveEvent(ctx).Event.(batonkit.EventValidating)
+	_ = rig.ReceiveEvent(ctx).Event.(batonkit.EventValidated)
+	if err := <-result; err != batonkit.ErrNotValid {
+		t.Fatalf("validation returned %v, want invalid", err)
 	}
 }
 
@@ -210,7 +278,7 @@ func TestStartRestoresNonGenesisTipWithCommittedCV(t *testing.T) {
 
 	block := rig.GenNomination(ctx, 1)
 	rig.AddTxs(ctx, protoutil.Unpack(block.Txs)...)
-	validated, err := rig.Schedulercoord_validate_block(ctx, rig.GetTip(ctx).Id, *protoutil.ProposalFromBasis(&block.ConsensusBasis))
+	validated, err := rig.Schedulercoord_validate_block(ctx, rig.GetTip(ctx).Id, protoutil.ValidationInput(&block.ConsensusBasis))
 	if err != nil {
 		t.Fatalf("validate block: %v", err)
 	}

@@ -77,7 +77,7 @@ type Request_Schedulercoord_validate_block struct {
 	Reply chan<- Reply_Schedulercoord_validate_block
 	Ctx   context.Context
 	Onto  proto.BlockID
-	Prop  proto.Proposal
+	Input proto.SchedulerValidationInput
 }
 
 func (Request_Schedulercoord_validate_block) IsSchedCoordRequest() {}
@@ -86,6 +86,15 @@ type Reply_Schedulercoord_validate_block struct {
 	Result proto.SchedulerValidationResult
 	Err    error
 }
+
+type Request_Schedulercoord_discard_block struct {
+	Reply chan<- Reply_Schedulercoord_discard_block
+	ID    proto.BlockID
+}
+
+func (Request_Schedulercoord_discard_block) IsSchedCoordRequest() {}
+
+type Reply_Schedulercoord_discard_block struct{ Err error }
 
 type Request_Schedulercoord_commit_block struct {
 	Reply chan<- Reply_Schedulercoord_commit_block
@@ -123,19 +132,6 @@ func (Request_Schedcoord_load_genesis_configuration) IsSchedCoordRequest() {}
 
 type Reply_Schedcoord_load_genesis_configuration struct {
 	Result proto.DbSchedResult
-	Err    error
-}
-
-type Request_Schedulercoord_commit_genesis_ceremony struct {
-	Reply   chan<- Reply_Schedulercoord_commit_genesis_ceremony
-	Ctx     context.Context
-	Request proto.GenesisCeremonyRequest
-}
-
-func (Request_Schedulercoord_commit_genesis_ceremony) IsSchedCoordRequest() {}
-
-type Reply_Schedulercoord_commit_genesis_ceremony struct {
-	Result proto.GenesisCeremonyResult
 	Err    error
 }
 

@@ -9,6 +9,26 @@ import (
 	proto "github.com/thruputchain/thruput-protocol-go"
 )
 
+// ValidationInput keeps the expected execution roots local to the coordinator.
+func ValidationInput(basis *proto.ConsensusBasis) proto.SchedulerValidationInput {
+	h := &basis.Value.Proposal_header
+	return proto.SchedulerValidationInput{
+		Network_hash: h.Network_hash, Block_height: h.Block_height,
+		Context:      proto.ProposalContext{Protocol: basis.Value.Protocol, Proposer: h.Proposer, Block_timepoint: h.Block_timepoint},
+		Transactions: basis.Proposal_txs,
+	}
+}
+
+// ProposalValue binds a scheduler proposal to its parent before commit.
+func ProposalValue(parent *proto.ConsensusValue, proposal *proto.Proposal) *proto.ConsensusValue {
+	return &proto.ConsensusValue{
+		Prev_hash:         HashValueToProto(parent),
+		Proposal_header:   proposal.Header,
+		Proposal_txs_hash: HashProposalTxsFast(&proposal.Transactions),
+		Upgrades:          nil, // Reserved for future protocol upgrades.
+	}
+}
+
 func HashProposalTxsSlow(txs *proto.ProposalTxs) proto.ProposalTxsHash {
 	h := sha256.New()
 	libxdr.MarshalXdrWriter(h, txs)

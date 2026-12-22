@@ -18,7 +18,6 @@ import (
 	"github.com/thruputchain/lib-go/libnet"
 	"github.com/thruputchain/lib-go/librand"
 	"github.com/thruputchain/lib-go/libtime"
-	"github.com/thruputchain/lib-go/libxdr"
 	"github.com/thruputchain/lib-go/must"
 	proto "github.com/thruputchain/thruput-protocol-go"
 )
@@ -110,7 +109,7 @@ func (s *CoordinatorLoadgenSystem) Start(
 type genesisCeremonyControl interface {
 	GetTip(context.Context) (proto.SchedulerGetTipResult, error)
 	LoadGenesisConfiguration(context.Context, proto.GenesisConfiguration) (proto.DbSchedResult, error)
-	CommitGenesisCeremony(context.Context, proto.GenesisCeremonyRequest) (proto.GenesisCeremonyResult, error)
+	coordinator.BlockScheduler
 }
 
 // ensureGenesisCeremony establishes the height-1 ceremony block before Baton
@@ -157,21 +156,12 @@ func ensureGenesisCeremony(
 		return false, fmt.Errorf("loadgen returned no genesis ceremony transactions")
 	}
 
-	parallel := xdrutil.ParallelizeSignedTransactionBatch(libxdr.NewXdrMarshaler(), 1, txs)
-	result, err := ctl.CommitGenesisCeremony(ctx, proto.GenesisCeremonyRequest{
-		Expected_parent_height:     0,
-		Expected_parent_value_hash: protoutil.HashValueToProto(&parent.Value),
-		Context:                    proto.ProposalContext{Protocol: 0},
-		Transactions:               parallel,
-	})
+	id, value, err := coordinator.ExecuteGenesis(ctx, ctl, &parent, txs)
 	if err != nil {
-		return false, fmt.Errorf("committing loadgen genesis ceremony: %w", err)
+		return false, err
 	}
-	if result.Outcome != proto.GenesisCeremonyCommitted {
-		return false, fmt.Errorf("loadgen genesis ceremony failed with %v", result.Outcome)
-	}
-	if committedHeight := protoutil.ValueHeight(&result.Commit().Db_tip.Value); committedHeight != 1 {
-		return false, fmt.Errorf("loadgen genesis ceremony committed height %d, want 1", committedHeight)
+	if err := coordinator.CommitBlock(ctx, ctl, id, value); err != nil {
+		return false, err
 	}
 	liblog.Infof(ctx, "loadgen genesis ceremony committed at height 1")
 	return true, nil

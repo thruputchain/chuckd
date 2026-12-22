@@ -145,6 +145,15 @@ func (db *TestDb) CloseSnapshot(ctx context.Context, id proto.BlockID) proto.Sto
 	return snap.storage
 }
 
+// DiscardSnapshot releases a closed candidate unless it already committed.
+func (db *TestDb) DiscardSnapshot(id proto.BlockID) {
+	db.lk.Lock()
+	defer db.lk.Unlock()
+	if snap := db.id[id]; snap != nil && !snap.committed && snap.open == 0 {
+		delete(db.id, id)
+	}
+}
+
 func (db *TestDb) AbandonSnapshot(ctx context.Context, id proto.BlockID) {
 	// liblog.Debugf("db abandon %v", form.Display(id))
 	db.lk.Lock()

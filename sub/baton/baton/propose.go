@@ -88,13 +88,7 @@ func (b *Baton) propose(
 	t1 := b.handler.Now()
 
 	q0 := b.handler.Now()
-	value := &proto.ConsensusValue{
-		Protocol:          proto.Protocol(0),
-		Prev_hash:         protoutil.HashValueToProto(&ontoDb.Value),
-		Proposal_header:   proposal.Header,
-		Proposal_txs_hash: protoutil.HashProposalTxsFast(&proposal.Transactions),
-		Upgrades:          nil, // XXX: placeholder for upgrades
-	}
+	value := protoutil.ProposalValue(&ontoDb.Value, &proposal)
 	basis := &proto.ConsensusBasis{
 		Value:        *value,
 		Proposal_txs: proposal.Transactions,
