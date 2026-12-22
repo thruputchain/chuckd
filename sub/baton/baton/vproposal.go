@@ -3,12 +3,14 @@ package baton
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/thruputchain/chuckd/sub/baton/batonkit"
 	"github.com/thruputchain/chuckd/system/systemfixed"
 	"github.com/thruputchain/chuckd/util/protoutil"
 	"github.com/thruputchain/chuckd/util/xdrutil"
 	"github.com/thruputchain/lib-go/liblog"
+	"github.com/thruputchain/lib-go/libxdr"
 	"github.com/thruputchain/lib-go/must"
 	proto "github.com/thruputchain/thruput-protocol-go"
 )
@@ -64,6 +66,9 @@ func (b *Baton) validateProposal(
 		case proto.SchedulerValidationOK:
 			vblock := schedValidResult.Block()
 			if !protoutil.HeaderEquals(&vblock.Header, &value.Proposal_header) {
+				liblog.Errorf(ctx, "cannot validate, header mismatch: height=%d; value=%s; proposed %s; ours %s",
+					height, protoutil.ValueDisplay(value),
+					rootsDisplay(&value.Proposal_header), rootsDisplay(&vblock.Header))
 				if err := b.handler.Schedulercoord_discard_block(ctx, vblock.Block_id); err != nil {
 					return 0, err
 				}
@@ -161,4 +166,12 @@ func (b *Baton) repairMissingTxs(
 	}
 
 	return nil
+}
+
+// rootsDisplay formats the header fields the scheduler computes by execution.
+func rootsDisplay(h *proto.ProposalHeader) string {
+	return fmt.Sprintf("config=%s txs=%s storage=%s events=%s outbound=%s",
+		libxdr.HashString(h.Config_hash), libxdr.HashString(h.Txs_hash),
+		libxdr.HashString(h.Storage_hash), libxdr.HashString(h.Events_hash),
+		libxdr.HashString(h.Outbound_hash))
 }

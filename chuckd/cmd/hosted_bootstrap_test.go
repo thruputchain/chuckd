@@ -480,6 +480,44 @@ func TestInitializeHostedBootstrapWithCoordinatorDoesNotSignalOnCeremonyFailure(
 	}
 }
 
+func TestInitializeHostedBootstrapWithCoordinatorDiscardsManifestMismatch(t *testing.T) {
+	tx := proto.SignedTransaction{}
+	metadata := testHostedBootstrapMetadataWithTransactions(t, tx)
+	manifestPath := filepath.Join(t.TempDir(), "runtime-manifest.json")
+	tip := proto.SchedulerGetTipResult{Outcome: proto.SchedulerGetTipOK}
+	*tip.Db_tip() = proto.DbTip{}
+	setHostedBootstrapCommitIdentity(t, metadata, tx, tip.Db_tip())
+	ctl := &fakeHostedBootstrapCoordinator{
+		tip:    tip,
+		result: proto.SchedulerValidationResult{Outcome: proto.SchedulerValidationOK},
+	}
+	block := ctl.result.Block()
+	block.Block_id = 19
+	block.Header = tip.Db_tip().Value.Proposal_header
+	block.Header.Block_height = 1
+	block.Header.Txs_hash[0] ^= 0xff
+	block.Signed_transactions = xdrutil.ParallelizeSignedTransactionBatch(libxdr.NewXdrMarshaler(), 1, []proto.SignedTransaction{tx})
+
+	err := initializeHostedBootstrapWithCoordinator(context.Background(), hostedBootstrapConfig{
+		metadataPath:            writeHostedBootstrapMetadataJSON(t, metadata),
+		schedulerAddress:        "127.0.0.1:8070",
+		schedulerGatewayAddress: "127.0.0.1:8075",
+		indexerAddress:          "127.0.0.1:8061",
+		publicRPCURL:            "http://203.0.113.10:8545",
+		runtimeManifestOut:      manifestPath,
+	}, ctl)
+	if err == nil || !strings.Contains(err.Error(), "transaction set hash") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if ctl.discarded != block.Block_id || ctl.committed != nil || ctl.signaled {
+		t.Fatalf("discarded=%d committed=%v signaled=%v, want only a discard of %d",
+			ctl.discarded, ctl.committed != nil, ctl.signaled, block.Block_id)
+	}
+	if _, err := os.Stat(manifestPath); !os.IsNotExist(err) {
+		t.Fatalf("runtime manifest written for a rejected genesis: %v", err)
+	}
+}
+
 func TestInitializeHostedBootstrapWithCoordinatorRecoversCommittedCeremony(t *testing.T) {
 	tx := proto.SignedTransaction{}
 	metadata := testHostedBootstrapMetadataWithTransactions(t, tx)
