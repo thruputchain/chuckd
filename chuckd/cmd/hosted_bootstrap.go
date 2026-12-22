@@ -17,9 +17,9 @@ import (
 	"github.com/thruputchain/chuckd"
 	"github.com/thruputchain/chuckd/chuckd/cmdkit"
 	"github.com/thruputchain/chuckd/sub/sched"
+	"github.com/thruputchain/chuckd/system/coordinator"
 	"github.com/thruputchain/chuckd/util/encoding"
 	"github.com/thruputchain/chuckd/util/protoutil"
-	"github.com/thruputchain/chuckd/util/xdrutil"
 	"github.com/thruputchain/lib-go/liblog"
 	"github.com/thruputchain/lib-go/libnet"
 	"github.com/thruputchain/lib-go/libxdr"
@@ -36,7 +36,7 @@ var (
 	hostedBootstrapInitializeCmd = &cobra.Command{
 		Use:   "initialize",
 		Short: "commit the hosted devnet genesis ceremony",
-		Long:  "Commit the hosted devnet initialization transaction atomically through the scheduler's genesis ceremony RPC.",
+		Long:  "Propose and commit the hosted devnet initialization transaction as the first block.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return cmdkit.Invoke(ctx, func() {
 				must.NoError(ctx, initializeHostedBootstrap(ctx, hostedBootstrapConfig{
@@ -77,26 +77,21 @@ type hostedBootstrapConfig struct {
 }
 
 type hostedBootstrapCoordinator interface {
-	GetTip(context.Context) (proto.SchedulerGetTipResult, error)
-	CommitGenesisCeremony(context.Context, proto.GenesisCeremonyRequest) (proto.GenesisCeremonyResult, error)
+	hostedBootstrapScheduler
 	SignalGenesisIsReady()
 }
 
 type hostedBootstrapScheduler interface {
+	coordinator.BlockScheduler
 	GetTip(context.Context) (proto.SchedulerGetTipResult, error)
-	CommitGenesisCeremony(context.Context, proto.GenesisCeremonyRequest) (proto.GenesisCeremonyResult, error)
 }
 
 type directHostedBootstrapScheduler struct {
-	conn sched.SchedulerCoordConn
+	sched.SchedulerCoordConn
 }
 
 func (x directHostedBootstrapScheduler) GetTip(ctx context.Context) (proto.SchedulerGetTipResult, error) {
-	return x.conn.Schedcoord_get_tip(ctx)
-}
-
-func (x directHostedBootstrapScheduler) CommitGenesisCeremony(ctx context.Context, request proto.GenesisCeremonyRequest) (proto.GenesisCeremonyResult, error) {
-	return x.conn.Schedulercoord_commit_genesis_ceremony(ctx, request)
+	return x.Schedcoord_get_tip(ctx)
 }
 
 type hostedBootstrapMetadata struct {
@@ -247,19 +242,19 @@ func hashSingleHostedBootstrapTxSet(txHash proto.TransactionHash) proto.TxsHash 
 	return proto.TxsHash(hashBranch(outerChildren))
 }
 
-func validateHostedBootstrapCommittedTip(metadata hostedBootstrapMetadata, tx proto.SignedTransaction, tip *proto.DbTip) error {
+func validateHostedBootstrapValue(metadata hostedBootstrapMetadata, tx proto.SignedTransaction, value *proto.ConsensusValue) error {
 	networkHashBytes, err := encoding.Decode32(metadata.NetworkHash)
 	if err != nil {
 		return fmt.Errorf("decoding hosted bootstrap network hash: %w", err)
 	}
 	var expectedNetworkHash proto.NetworkHash
 	copy(expectedNetworkHash[:], networkHashBytes[:])
-	if actual := tip.Value.Proposal_header.Network_hash; actual != expectedNetworkHash {
-		return fmt.Errorf("committed genesis ceremony network hash %s does not match hosted bootstrap metadata %s", encoding.Base58(actual[:]), encoding.Base58(expectedNetworkHash[:]))
+	if actual := value.Proposal_header.Network_hash; actual != expectedNetworkHash {
+		return fmt.Errorf("genesis network hash %s does not match hosted bootstrap metadata %s", encoding.Base58(actual[:]), encoding.Base58(expectedNetworkHash[:]))
 	}
 	expectedTxsHash := hashSingleHostedBootstrapTxSet(protoutil.HashTxBody(&tx.Tx))
-	if actual := tip.Value.Proposal_header.Txs_hash; actual != expectedTxsHash {
-		return fmt.Errorf("committed genesis ceremony transaction set hash %s does not match hosted bootstrap transaction %s", encoding.Base58(actual[:]), encoding.Base58(expectedTxsHash[:]))
+	if actual := value.Proposal_header.Txs_hash; actual != expectedTxsHash {
+		return fmt.Errorf("genesis transaction set hash %s does not match hosted bootstrap transaction %s", encoding.Base58(actual[:]), encoding.Base58(expectedTxsHash[:]))
 	}
 	return nil
 }
@@ -449,7 +444,7 @@ func initializeHostedBootstrap(ctx context.Context, cfg hostedBootstrapConfig) e
 		return fmt.Errorf("connecting to scheduler at %s: %w", cfg.schedulerAddress, err)
 	}
 	defer client.Close()
-	return commitHostedBootstrap(ctx, cfg, directHostedBootstrapScheduler{conn: client})
+	return commitHostedBootstrap(ctx, cfg, directHostedBootstrapScheduler{client})
 }
 
 func commitHostedBootstrap(ctx context.Context, cfg hostedBootstrapConfig, scheduler hostedBootstrapScheduler) error {
@@ -476,32 +471,22 @@ func commitHostedBootstrap(ctx context.Context, cfg hostedBootstrapConfig, sched
 		return fmt.Errorf("hosted bootstrap requires exactly one initialization transaction, got %d", len(txs))
 	}
 
-	committedTip := *tip.Db_tip()
-	switch height := protoutil.ValueHeight(&committedTip.Value); height {
+	committedValue := &tip.Db_tip().Value
+	switch height := protoutil.ValueHeight(committedValue); height {
 	case 0:
-		parentHash := protoutil.HashValueToProto(&committedTip.Value)
-		parallel := xdrutil.ParallelizeSignedTransactionBatch(libxdr.NewXdrMarshaler(), 1, txs)
-		result, err := scheduler.CommitGenesisCeremony(ctx, proto.GenesisCeremonyRequest{
-			Expected_parent_height:     0,
-			Expected_parent_value_hash: parentHash,
-			Context:                    proto.ProposalContext{Protocol: 0},
-			Transactions:               parallel,
-		})
+		id, value, err := coordinator.ProposeGenesis(ctx, scheduler, tip.Db_tip(), txs)
 		if err != nil {
-			return fmt.Errorf("committing hosted bootstrap genesis ceremony: %w", err)
-		}
-		if result.Outcome != proto.GenesisCeremonyCommitted {
-			return fmt.Errorf("hosted bootstrap genesis ceremony failed with %v", result.Outcome)
-		}
-		committedTip = result.Commit().Db_tip
-		if committedHeight := protoutil.ValueHeight(&committedTip.Value); committedHeight != 1 {
-			return fmt.Errorf("hosted bootstrap genesis ceremony committed height %d, want 1", committedHeight)
-		}
-		if err := validateHostedBootstrapCommittedTip(metadata, txs[0], &committedTip); err != nil {
 			return err
 		}
+		if err := validateHostedBootstrapValue(metadata, txs[0], value); err != nil {
+			return err
+		}
+		if err := coordinator.CommitBlock(ctx, scheduler, id, value); err != nil {
+			return err
+		}
+		committedValue = value
 	case 1:
-		if err := validateHostedBootstrapCommittedTip(metadata, txs[0], &committedTip); err != nil {
+		if err := validateHostedBootstrapValue(metadata, txs[0], committedValue); err != nil {
 			return fmt.Errorf("recovering hosted bootstrap genesis ceremony: %w", err)
 		}
 		liblog.Infof(ctx, "hosted bootstrap genesis ceremony is already committed")
@@ -509,7 +494,7 @@ func commitHostedBootstrap(ctx context.Context, cfg hostedBootstrapConfig, sched
 		return fmt.Errorf("hosted bootstrap must run at height 0 or recover height 1; scheduler is already at height %d", height)
 	}
 
-	valueHash := protoutil.HashValueToProto(&committedTip.Value)
+	valueHash := protoutil.HashValueToProto(committedValue)
 	commit := hostedBootstrapCommit{Height: 1, ValueHash: encoding.Base58(valueHash[:])}
 
 	manifestHash, err := writeHostedRuntimeManifest(metadata, cfg, commit)

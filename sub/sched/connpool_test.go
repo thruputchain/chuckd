@@ -29,7 +29,7 @@ func (s testRPC) Schedulercoord_null(context.Context) error { return s.null() }
 func (s testRPC) Schedulercoord_submit_vetted(context.Context, proto.ValidatorID, proto.ParallelSignedTransactionBatch) error {
 	return s.submit()
 }
-func (s testRPC) Schedulercoord_propose_block(ctx context.Context, _ proto.BlockID, _ proto.ProposalContext) (proto.SchedulerProposalResult, error) {
+func (s testRPC) Schedulercoord_propose_block(ctx context.Context, _ proto.BlockID, _ proto.ProposalContext, _ proto.ProposalBatch) (proto.SchedulerProposalResult, error) {
 	return s.proposal(ctx)
 }
 
@@ -148,7 +148,7 @@ func TestSharedPoolMixedRequests(t *testing.T) {
 		}()
 		go func() {
 			defer wg.Done()
-			if r, err := conn.Schedulercoord_propose_block(ctx, 0, proto.ProposalContext{}); err != nil || r.Outcome != proto.SchedulerProposalError {
+			if r, err := conn.Schedulercoord_propose_block(ctx, 0, proto.ProposalContext{}, nil); err != nil || r.Outcome != proto.SchedulerProposalError {
 				t.Errorf("proposal: %v %v", r, err)
 			}
 		}()
@@ -189,7 +189,7 @@ func TestConcurrentProposalsUseSharedWorkers(t *testing.T) {
 	results := make(chan error, workers)
 	for i := 0; i < workers; i++ {
 		go func() {
-			r, err := conn.Schedulercoord_propose_block(ctx, 0, proto.ProposalContext{})
+			r, err := conn.Schedulercoord_propose_block(ctx, 0, proto.ProposalContext{}, nil)
 			if err == nil && r.Outcome != proto.SchedulerProposalError {
 				err = errors.New("unexpected proposal response")
 			}
@@ -235,7 +235,7 @@ func TestQueuedRequestCancelAndClose(t *testing.T) {
 	defer conn.Close()
 	result := make(chan error, 1)
 	go func() {
-		_, err := conn.Schedulercoord_propose_block(ctx, proto.BlockID(0), proto.ProposalContext{})
+		_, err := conn.Schedulercoord_propose_block(ctx, proto.BlockID(0), proto.ProposalContext{}, nil)
 		result <- err
 	}()
 	select {
@@ -245,7 +245,7 @@ func TestQueuedRequestCancelAndClose(t *testing.T) {
 	}
 	canceled, cancel := context.WithTimeout(ctx, 25*time.Millisecond)
 	defer cancel()
-	if _, err := conn.Schedulercoord_propose_block(canceled, proto.BlockID(0), proto.ProposalContext{}); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := conn.Schedulercoord_propose_block(canceled, proto.BlockID(0), proto.ProposalContext{}, nil); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("queued cancellation: %v", err)
 	}
 	conn.Close()
@@ -257,7 +257,7 @@ func TestQueuedRequestCancelAndClose(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("Close left proposal blocked")
 	}
-	if _, err := conn.Schedulercoord_propose_block(ctx, proto.BlockID(0), proto.ProposalContext{}); err == nil {
+	if _, err := conn.Schedulercoord_propose_block(ctx, proto.BlockID(0), proto.ProposalContext{}, nil); err == nil {
 		t.Fatal("closed pool accepted proposal")
 	}
 	if proposals.Load() != 1 {

@@ -98,9 +98,10 @@ func testHostedBootstrapMetadataWithTransactions(t *testing.T, txs ...proto.Sign
 
 type fakeHostedBootstrapCoordinator struct {
 	tip       proto.SchedulerGetTipResult
-	result    proto.GenesisCeremonyResult
-	request   *proto.GenesisCeremonyRequest
-	commitErr error
+	result    proto.SchedulerProposalResult
+	batch     proto.ProposalBatch
+	parent    proto.BlockID
+	committed *proto.ConsensusValue
 	signaled  bool
 }
 
@@ -108,20 +109,21 @@ func (x *fakeHostedBootstrapCoordinator) GetTip(context.Context) (proto.Schedule
 	return x.tip, nil
 }
 
-func (x *fakeHostedBootstrapCoordinator) CommitGenesisCeremony(_ context.Context, request proto.GenesisCeremonyRequest) (proto.GenesisCeremonyResult, error) {
-	x.request = &request
-	return x.result, x.commitErr
+func (x *fakeHostedBootstrapCoordinator) Schedulercoord_propose_block(_ context.Context, parent proto.BlockID, _ proto.ProposalContext, batch proto.ProposalBatch) (proto.SchedulerProposalResult, error) {
+	x.batch, x.parent = batch, parent
+	return x.result, nil
+}
+
+func (x *fakeHostedBootstrapCoordinator) Schedulercoord_commit_block(_ context.Context, id proto.BlockID, value proto.ConsensusValue) (proto.SchedulerCommitOutcome, error) {
+	if id != x.result.Proposed_block().Block_id || x.signaled {
+		return proto.SchedulerCommitBlockNotFound, nil
+	}
+	x.committed = &value
+	return proto.SchedulerCommitOK, nil
 }
 
 func (x *fakeHostedBootstrapCoordinator) SignalGenesisIsReady() {
 	x.signaled = true
-}
-
-func testHostedBootstrapCeremonyResult(t *testing.T, height proto.BlockHeight) proto.GenesisCeremonyResult {
-	t.Helper()
-	result := proto.GenesisCeremonyResult{Outcome: proto.GenesisCeremonyCommitted}
-	result.Commit().Db_tip.Value.Proposal_header.Block_height = height
-	return result
 }
 
 func setHostedBootstrapCommitIdentity(t *testing.T, metadata hostedBootstrapMetadata, tx proto.SignedTransaction, tip *proto.DbTip) {
@@ -397,9 +399,16 @@ func TestInitializeHostedBootstrapWithCoordinatorCommitsCeremonyBeforeSignal(t *
 	*tip.Db_tip() = proto.DbTip{}
 	ctl := &fakeHostedBootstrapCoordinator{
 		tip:    tip,
-		result: testHostedBootstrapCeremonyResult(t, 1),
+		result: proto.SchedulerProposalResult{Outcome: proto.SchedulerProposalOK},
 	}
-	setHostedBootstrapCommitIdentity(t, metadata, tx, &ctl.result.Commit().Db_tip)
+	setHostedBootstrapCommitIdentity(t, metadata, tx, tip.Db_tip())
+	block := ctl.result.Proposed_block()
+	block.Block_id = 19
+	block.Proposal.Header = tip.Db_tip().Value.Proposal_header
+	block.Proposal.Header.Block_height = 1
+	m := libxdr.NewXdrMarshaler()
+	block.Proposal.Transactions.Signed_hash = xdrutil.ParallelizeSignedTransactionHashBatch(m, 1, protoutil.HashSignedTxs([]proto.SignedTransaction{tx}))
+	block.Proposal.Transactions.Nondeterministic_data = xdrutil.ParallelizeNondeterministicProposalDataBatch(m, 1, []proto.NondeterministicProposalData{{}})
 
 	if err := initializeHostedBootstrapWithCoordinator(context.Background(), hostedBootstrapConfig{
 		metadataPath:            metadataPath,
@@ -414,17 +423,17 @@ func TestInitializeHostedBootstrapWithCoordinatorCommitsCeremonyBeforeSignal(t *
 	if !ctl.signaled {
 		t.Fatal("expected Baton genesis readiness to be signaled after the ceremony")
 	}
-	if ctl.request == nil {
+	if ctl.batch == nil {
 		t.Fatal("expected genesis ceremony request")
 	}
-	if ctl.request.Expected_parent_height != 0 {
-		t.Fatalf("expected parent height = %d, want 0", ctl.request.Expected_parent_height)
+	if ctl.parent != tip.Db_tip().Id || ctl.committed == nil {
+		t.Fatal("genesis did not commit on the configuration block")
 	}
 	wantParentHash := protoutil.HashValueToProto(&tip.Db_tip().Value)
-	if ctl.request.Expected_parent_value_hash != wantParentHash {
+	if ctl.committed.Prev_hash != wantParentHash {
 		t.Fatal("ceremony request parent hash does not match height-0 tip")
 	}
-	txs, err := xdrutil.SerializeSignedTransactionBatch(ctl.request.Transactions)
+	txs, err := xdrutil.SerializeSignedTransactionBatch(*ctl.batch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -446,14 +455,14 @@ func TestInitializeHostedBootstrapWithCoordinatorDoesNotSignalOnCeremonyFailure(
 	*tip.Db_tip() = proto.DbTip{}
 	ctl := &fakeHostedBootstrapCoordinator{
 		tip:    tip,
-		result: proto.GenesisCeremonyResult{Outcome: proto.GenesisCeremonyExecutionFailed},
+		result: proto.SchedulerProposalResult{Outcome: proto.SchedulerProposalError},
 	}
 	err := initializeHostedBootstrapWithCoordinator(context.Background(), hostedBootstrapConfig{
 		metadataPath:            writeHostedBootstrapMetadataJSON(t, testHostedBootstrapMetadataWithTransactions(t, tx)),
 		schedulerAddress:        "127.0.0.1:8070",
 		schedulerGatewayAddress: "127.0.0.1:8075",
 	}, ctl)
-	if err == nil || !strings.Contains(err.Error(), "GenesisCeremonyExecutionFailed") {
+	if err == nil || !strings.Contains(err.Error(), "SchedulerProposalError") {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if ctl.signaled {
@@ -478,7 +487,7 @@ func TestInitializeHostedBootstrapWithCoordinatorRecoversCommittedCeremony(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ctl.request != nil {
+	if ctl.batch != nil {
 		t.Fatal("genesis ceremony was recommitted during height-1 recovery")
 	}
 	if !ctl.signaled {
@@ -585,11 +594,11 @@ func TestValidateHostedBootstrapCommittedTipRequiresBodyHashRoot(t *testing.T) {
 	metadata := testHostedBootstrapMetadataWithTransactions(t, tx)
 	var tip proto.DbTip
 	setHostedBootstrapCommitIdentity(t, metadata, tx, &tip)
-	if err := validateHostedBootstrapCommittedTip(metadata, tx, &tip); err != nil {
+	if err := validateHostedBootstrapValue(metadata, tx, &tip.Value); err != nil {
 		t.Fatalf("body-hash root: %v", err)
 	}
 	tip.Value.Proposal_header.Txs_hash = hashSingleHostedBootstrapTxSet(proto.TransactionHash(protoutil.HashSignedTx(&tx)))
-	if err := validateHostedBootstrapCommittedTip(metadata, tx, &tip); err == nil || !strings.Contains(err.Error(), "transaction set hash") {
+	if err := validateHostedBootstrapValue(metadata, tx, &tip.Value); err == nil || !strings.Contains(err.Error(), "transaction set hash") {
 		t.Fatalf("signed-envelope root: got %v, want transaction set hash mismatch", err)
 	}
 }

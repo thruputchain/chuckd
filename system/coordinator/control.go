@@ -18,8 +18,12 @@ func (x Control) LoadGenesisConfiguration(ctx context.Context, gb proto.GenesisC
 	return x.conn.Schedcoord_load_genesis_configuration(ctx, gb)
 }
 
-func (x Control) CommitGenesisCeremony(ctx context.Context, request proto.GenesisCeremonyRequest) (proto.GenesisCeremonyResult, error) {
-	return x.conn.Schedulercoord_commit_genesis_ceremony(ctx, request)
+func (x Control) Schedulercoord_propose_block(ctx context.Context, parent proto.BlockID, pc proto.ProposalContext, batch proto.ProposalBatch) (proto.SchedulerProposalResult, error) {
+	return x.conn.Schedulercoord_propose_block(ctx, parent, pc, batch)
+}
+
+func (x Control) Schedulercoord_commit_block(ctx context.Context, id proto.BlockID, value proto.ConsensusValue) (proto.SchedulerCommitOutcome, error) {
+	return x.conn.Schedulercoord_commit_block(ctx, id, value)
 }
 
 func (x Control) GetTip(ctx context.Context) (proto.SchedulerGetTipResult, error) {

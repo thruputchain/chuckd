@@ -124,16 +124,27 @@ func (x *TestScheduler) Schedulercoord_propose_block(
 	ctx context.Context,
 	onto proto.BlockID,
 	propCx proto.ProposalContext,
+	batch proto.ProposalBatch,
 ) (proto.SchedulerProposalResult, error) {
 	must.Assert(ctx, propCx.Protocol == proto.Protocol(0))
 
+	var txs []*proto.SignedTransaction
+	if batch != nil {
+		decoded, err := xdrutil.SerializeSignedTransactionBatch(*batch)
+		if err != nil {
+			return proto.SchedulerProposalResult{Outcome: proto.SchedulerProposalError}, nil
+		}
+		txs = protoutil.Unpack(decoded)
+	}
 	blockID := x.generateBlockID()
 
 	<-x.ready // wait for x.coord != nil
 
 	height := x.db.CreateSnapshot(ctx, onto, blockID, proto.KBlockExecutionModeProposal)
 
-	txs := x.mempool.DrainTxs()
+	if batch == nil {
+		txs = x.mempool.DrainTxs()
+	}
 
 	txnds := make([]proto.NondeterministicProposalData, len(txs))
 	for i, tx := range txs {
@@ -257,10 +268,6 @@ func (x *TestScheduler) Schedcoord_get_tip(ctx context.Context) (proto.Scheduler
 }
 
 func (x *TestScheduler) Schedcoord_load_genesis_configuration(context.Context, proto.GenesisConfiguration) (proto.DbSchedResult, error) {
-	panic("not used")
-}
-
-func (x *TestScheduler) Schedulercoord_commit_genesis_ceremony(context.Context, proto.GenesisCeremonyRequest) (proto.GenesisCeremonyResult, error) {
 	panic("not used")
 }
 

@@ -64,6 +64,7 @@ type Request_Schedulercoord_propose_block struct {
 	Ctx    context.Context
 	Onto   proto.BlockID
 	PropCx proto.ProposalContext
+	Batch  proto.ProposalBatch
 }
 
 func (Request_Schedulercoord_propose_block) IsSchedCoordRequest() {}
@@ -123,19 +124,6 @@ func (Request_Schedcoord_load_genesis_configuration) IsSchedCoordRequest() {}
 
 type Reply_Schedcoord_load_genesis_configuration struct {
 	Result proto.DbSchedResult
-	Err    error
-}
-
-type Request_Schedulercoord_commit_genesis_ceremony struct {
-	Reply   chan<- Reply_Schedulercoord_commit_genesis_ceremony
-	Ctx     context.Context
-	Request proto.GenesisCeremonyRequest
-}
-
-func (Request_Schedulercoord_commit_genesis_ceremony) IsSchedCoordRequest() {}
-
-type Reply_Schedulercoord_commit_genesis_ceremony struct {
-	Result proto.GenesisCeremonyResult
 	Err    error
 }
 

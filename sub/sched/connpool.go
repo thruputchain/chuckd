@@ -171,9 +171,9 @@ func (p *ConnPool) Schedulercoord_submit_vetted(ctx context.Context, vid proto.V
 	return r.Err
 }
 
-func (p *ConnPool) Schedulercoord_propose_block(ctx context.Context, onto proto.BlockID, propCx proto.ProposalContext) (proto.SchedulerProposalResult, error) {
+func (p *ConnPool) Schedulercoord_propose_block(ctx context.Context, onto proto.BlockID, propCx proto.ProposalContext, batch proto.ProposalBatch) (proto.SchedulerProposalResult, error) {
 	reply := make(chan Reply_Schedulercoord_propose_block, 1)
-	r, err := poolCall(p, ctx, p.req, Request_Schedulercoord_propose_block{Reply: reply, Ctx: ctx, Onto: onto, PropCx: propCx}, reply)
+	r, err := poolCall(p, ctx, p.req, Request_Schedulercoord_propose_block{Reply: reply, Ctx: ctx, Onto: onto, PropCx: propCx, Batch: batch}, reply)
 	if err != nil {
 		return r.Result, err
 	}
@@ -210,15 +210,6 @@ func (p *ConnPool) Schedcoord_get_tip(ctx context.Context) (proto.SchedulerGetTi
 func (p *ConnPool) Schedcoord_load_genesis_configuration(ctx context.Context, gc proto.GenesisConfiguration) (proto.DbSchedResult, error) {
 	reply := make(chan Reply_Schedcoord_load_genesis_configuration, 1)
 	r, err := poolCall(p, ctx, p.req, Request_Schedcoord_load_genesis_configuration{Reply: reply, Ctx: ctx, GC: gc}, reply)
-	if err != nil {
-		return r.Result, err
-	}
-	return r.Result, r.Err
-}
-
-func (p *ConnPool) Schedulercoord_commit_genesis_ceremony(ctx context.Context, request proto.GenesisCeremonyRequest) (proto.GenesisCeremonyResult, error) {
-	reply := make(chan Reply_Schedulercoord_commit_genesis_ceremony, 1)
-	r, err := poolCall(p, ctx, p.req, Request_Schedulercoord_commit_genesis_ceremony{Reply: reply, Ctx: ctx, Request: request}, reply)
 	if err != nil {
 		return r.Result, err
 	}

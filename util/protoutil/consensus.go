@@ -9,6 +9,15 @@ import (
 	proto "github.com/thruputchain/thruput-protocol-go"
 )
 
+// ProposalValue binds a scheduler proposal to its parent before commit.
+func ProposalValue(parent *proto.ConsensusValue, proposal *proto.Proposal) *proto.ConsensusValue {
+	return &proto.ConsensusValue{
+		Prev_hash:         HashValueToProto(parent),
+		Proposal_header:   proposal.Header,
+		Proposal_txs_hash: HashProposalTxsFast(&proposal.Transactions),
+	}
+}
+
 func HashProposalTxsSlow(txs *proto.ProposalTxs) proto.ProposalTxsHash {
 	h := sha256.New()
 	libxdr.MarshalXdrWriter(h, txs)
