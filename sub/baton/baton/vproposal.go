@@ -21,10 +21,10 @@ func (b *Baton) validateProposal(
 	value *proto.ConsensusValue,
 ) (proto.BlockID, error) {
 
-	proposal := protoutil.ProposalFromBasis(basis)
-	height := proposal.Header.Block_height
+	input := protoutil.ValidationInput(basis)
+	height := input.Block_height
 
-	numTxs := xdrutil.TokenSizeOfBatch(proposal.Transactions.Signed_hash)
+	numTxs := xdrutil.TokenSizeOfBatch(input.Transactions.Signed_hash)
 
 	eventValidating := batonkit.EventValidating{
 		Onto:           onto,
@@ -51,7 +51,7 @@ func (b *Baton) validateProposal(
 	for {
 		liblog.Debugf(ctx, "scheduler validating: height=%d; value=%s",
 			height, protoutil.ValueDisplay(value))
-		schedValidResult, err := b.handler.Schedulercoord_validate_block(ctx, onto.Id, *proposal)
+		schedValidResult, err := b.handler.Schedulercoord_validate_block(ctx, onto.Id, input)
 		if err != nil {
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				return 0, err
@@ -62,10 +62,15 @@ func (b *Baton) validateProposal(
 		switch schedValidResult.Outcome {
 
 		case proto.SchedulerValidationOK:
+			vblock := schedValidResult.Block()
+			if !protoutil.HeaderEquals(&vblock.Header, &value.Proposal_header) {
+				if err := b.handler.Schedulercoord_discard_block(ctx, vblock.Block_id); err != nil {
+					return 0, err
+				}
+				return 0, batonkit.ErrNotValid
+			}
 			liblog.Debugf(ctx, "scheduler validated: height=%d; value=%s",
 				height, protoutil.ValueDisplay(value))
-
-			vblock := schedValidResult.Block()
 
 			cb := &proto.CatchupBlock{
 				Consensus_basis:     *basis,
@@ -78,7 +83,7 @@ func (b *Baton) validateProposal(
 
 			return vblock.Block_id, nil
 
-		case proto.SchedulerValidationInvalid:
+		case proto.SchedulerValidationInvalid, proto.SchedulerValidationMalformed:
 			liblog.Infof(ctx, "scheduler invalidated: height=%d; value=%s",
 				height, protoutil.ValueDisplay(value))
 			return 0, batonkit.ErrNotValid

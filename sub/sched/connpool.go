@@ -171,22 +171,31 @@ func (p *ConnPool) Schedulercoord_submit_vetted(ctx context.Context, vid proto.V
 	return r.Err
 }
 
-func (p *ConnPool) Schedulercoord_propose_block(ctx context.Context, onto proto.BlockID, propCx proto.ProposalContext, batch proto.ProposalBatch) (proto.SchedulerProposalResult, error) {
+func (p *ConnPool) Schedulercoord_propose_block(ctx context.Context, onto proto.BlockID, propCx proto.ProposalContext) (proto.SchedulerProposalResult, error) {
 	reply := make(chan Reply_Schedulercoord_propose_block, 1)
-	r, err := poolCall(p, ctx, p.req, Request_Schedulercoord_propose_block{Reply: reply, Ctx: ctx, Onto: onto, PropCx: propCx, Batch: batch}, reply)
+	r, err := poolCall(p, ctx, p.req, Request_Schedulercoord_propose_block{Reply: reply, Ctx: ctx, Onto: onto, PropCx: propCx}, reply)
 	if err != nil {
 		return r.Result, err
 	}
 	return r.Result, r.Err
 }
 
-func (p *ConnPool) Schedulercoord_validate_block(ctx context.Context, onto proto.BlockID, prop proto.Proposal) (proto.SchedulerValidationResult, error) {
+func (p *ConnPool) Schedulercoord_validate_block(ctx context.Context, onto proto.BlockID, input proto.SchedulerValidationInput) (proto.SchedulerValidationResult, error) {
 	reply := make(chan Reply_Schedulercoord_validate_block, 1)
-	r, err := poolCall(p, ctx, p.req, Request_Schedulercoord_validate_block{Reply: reply, Ctx: ctx, Onto: onto, Prop: prop}, reply)
+	r, err := poolCall(p, ctx, p.req, Request_Schedulercoord_validate_block{Reply: reply, Ctx: ctx, Onto: onto, Input: input}, reply)
 	if err != nil {
 		return r.Result, err
 	}
 	return r.Result, r.Err
+}
+
+func (p *ConnPool) Schedulercoord_discard_block(ctx context.Context, id proto.BlockID) error {
+	reply := make(chan Reply_Schedulercoord_discard_block, 1)
+	r, err := poolCall(p, ctx, p.req, Request_Schedulercoord_discard_block{Reply: reply, ID: id}, reply)
+	if err != nil {
+		return err
+	}
+	return r.Err
 }
 
 func (p *ConnPool) Schedulercoord_commit_block(ctx context.Context, id proto.BlockID, value proto.ConsensusValue) (proto.SchedulerCommitOutcome, error) {

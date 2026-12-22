@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -474,12 +475,12 @@ func commitHostedBootstrap(ctx context.Context, cfg hostedBootstrapConfig, sched
 	committedValue := &tip.Db_tip().Value
 	switch height := protoutil.ValueHeight(committedValue); height {
 	case 0:
-		id, value, err := coordinator.ProposeGenesis(ctx, scheduler, tip.Db_tip(), txs)
+		id, value, err := coordinator.ExecuteGenesis(ctx, scheduler, tip.Db_tip(), txs)
 		if err != nil {
 			return err
 		}
 		if err := validateHostedBootstrapValue(metadata, txs[0], value); err != nil {
-			return err
+			return errors.Join(err, scheduler.Schedulercoord_discard_block(ctx, id))
 		}
 		if err := coordinator.CommitBlock(ctx, scheduler, id, value); err != nil {
 			return err

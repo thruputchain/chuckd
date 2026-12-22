@@ -17,7 +17,7 @@ require (
 	github.com/hdevalence/ed25519consensus v0.2.0
 	github.com/prometheus/client_golang v1.22.0
 	github.com/thruputchain/lib-go v0.0.0-20261126040027-82d97ee5cc61
-	github.com/thruputchain/thruput-protocol-go v0.0.0-20261222052823-e774999e0561
+	github.com/thruputchain/thruput-protocol-go v0.0.0-20261222151038-32a658e09c20
 	github.com/xdrpp/goxdr v0.0.0-20260507185951-17b997ee737d
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc v1.45.0
 	go.opentelemetry.io/otel/exporters/prometheus v0.57.0

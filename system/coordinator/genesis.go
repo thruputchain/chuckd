@@ -2,6 +2,7 @@ package coordinator
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -12,35 +13,50 @@ import (
 )
 
 type BlockScheduler interface {
-	Schedulercoord_propose_block(context.Context, proto.BlockID, proto.ProposalContext, proto.ProposalBatch) (proto.SchedulerProposalResult, error)
+	Schedulercoord_submit_vetted(context.Context, proto.ValidatorID, proto.ParallelSignedTransactionBatch) error
+	Schedulercoord_validate_block(context.Context, proto.BlockID, proto.SchedulerValidationInput) (proto.SchedulerValidationResult, error)
+	Schedulercoord_discard_block(context.Context, proto.BlockID) error
 	Schedulercoord_commit_block(context.Context, proto.BlockID, proto.ConsensusValue) (proto.SchedulerCommitOutcome, error)
 }
 
-// ProposeGenesis executes the supplied transactions on the configuration block.
+// ExecuteGenesis executes the supplied transactions on the configuration block.
 // The caller can check the resulting value against its manifest before commit.
-func ProposeGenesis(ctx context.Context, scheduler BlockScheduler, parent *proto.DbTip, txs []proto.SignedTransaction) (proto.BlockID, *proto.ConsensusValue, error) {
-	batch := xdrutil.ParallelizeSignedTransactionBatch(libxdr.NewXdrMarshaler(), 1, txs)
-	result, err := scheduler.Schedulercoord_propose_block(ctx, parent.Id, proto.ProposalContext{}, &batch)
+func ExecuteGenesis(ctx context.Context, scheduler BlockScheduler, parent *proto.DbTip, txs []proto.SignedTransaction) (proto.BlockID, *proto.ConsensusValue, error) {
+	m := libxdr.NewXdrMarshaler()
+	hashes := protoutil.HashSignedTxs(txs)
+	// The genesis commitment uses one segment per nonempty batch and an
+	// empty replay record per transaction.
+	input := proto.SchedulerValidationInput{
+		Network_hash: parent.Value.Proposal_header.Network_hash,
+		Block_height: 1,
+		Transactions: proto.ProposalTxs{
+			Signed_hash:           xdrutil.ParallelizeSignedTransactionHashBatch(m, 1, hashes),
+			Nondeterministic_data: xdrutil.ParallelizeNondeterministicProposalDataBatch(m, 1, make([]proto.NondeterministicProposalData, len(txs))),
+		},
+	}
+	if err := scheduler.Schedulercoord_submit_vetted(ctx, input.Context.Proposer, xdrutil.ParallelizeSignedTransactionBatch(m, 1, txs)); err != nil {
+		return 0, nil, fmt.Errorf("submitting genesis transactions: %w", err)
+	}
+	result, err := scheduler.Schedulercoord_validate_block(ctx, parent.Id, input)
 	if err != nil {
-		return 0, nil, fmt.Errorf("proposing genesis: %w", err)
+		return 0, nil, fmt.Errorf("executing genesis: %w", err)
 	}
-	if result.Outcome != proto.SchedulerProposalOK {
-		return 0, nil, fmt.Errorf("proposing genesis: %v", result.Outcome)
+	if result.Outcome != proto.SchedulerValidationOK {
+		return 0, nil, fmt.Errorf("executing genesis: %v", result.Outcome)
 	}
-	block := result.Proposed_block()
-	header := &block.Proposal.Header
-	if header.Block_height != 1 || header.Network_hash != parent.Value.Proposal_header.Network_hash || header.Proposer != (proto.ValidatorID{}) || header.Block_timepoint != 0 {
-		return 0, nil, fmt.Errorf("genesis proposal disagrees with configuration or context")
+	block := result.Block()
+	header := &block.Header
+	actual, err := xdrutil.SerializeSignedTransactionBatch(block.Signed_transactions)
+	if header.Block_height != input.Block_height || header.Network_hash != input.Network_hash || header.Proposer != input.Context.Proposer || header.Block_timepoint != input.Context.Block_timepoint {
+		err = fmt.Errorf("genesis disagrees with configuration or context")
+	} else if err == nil && !slices.Equal(hashes, protoutil.HashSignedTxs(actual)) {
+		err = fmt.Errorf("genesis executed different transactions")
 	}
-	proposed := &block.Proposal.Transactions
-	if !protoutil.IsSaneProposalTxs(proposed) {
-		return 0, nil, fmt.Errorf("malformed genesis proposal transactions")
+	if err != nil {
+		return 0, nil, errors.Join(err, scheduler.Schedulercoord_discard_block(ctx, block.Block_id))
 	}
-	hashes, err := xdrutil.SerializeSignedTransactionHashBatch(proposed.Signed_hash)
-	if err != nil || !slices.Equal(hashes, protoutil.HashSignedTxs(txs)) {
-		return 0, nil, fmt.Errorf("genesis proposal has different transactions")
-	}
-	return block.Block_id, protoutil.ProposalValue(&parent.Value, &block.Proposal), nil
+	proposal := proto.Proposal{Header: block.Header, Transactions: input.Transactions}
+	return block.Block_id, protoutil.ProposalValue(&parent.Value, &proposal), nil
 }
 
 func CommitBlock(ctx context.Context, scheduler BlockScheduler, id proto.BlockID, value *proto.ConsensusValue) error {

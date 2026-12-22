@@ -124,27 +124,16 @@ func (x *TestScheduler) Schedulercoord_propose_block(
 	ctx context.Context,
 	onto proto.BlockID,
 	propCx proto.ProposalContext,
-	batch proto.ProposalBatch,
 ) (proto.SchedulerProposalResult, error) {
 	must.Assert(ctx, propCx.Protocol == proto.Protocol(0))
 
-	var txs []*proto.SignedTransaction
-	if batch != nil {
-		decoded, err := xdrutil.SerializeSignedTransactionBatch(*batch)
-		if err != nil {
-			return proto.SchedulerProposalResult{Outcome: proto.SchedulerProposalError}, nil
-		}
-		txs = protoutil.Unpack(decoded)
-	}
 	blockID := x.generateBlockID()
 
 	<-x.ready // wait for x.coord != nil
 
 	height := x.db.CreateSnapshot(ctx, onto, blockID, proto.KBlockExecutionModeProposal)
 
-	if batch == nil {
-		txs = x.mempool.DrainTxs()
-	}
+	txs := x.mempool.DrainTxs()
 
 	txnds := make([]proto.NondeterministicProposalData, len(txs))
 	for i, tx := range txs {
@@ -190,17 +179,20 @@ func (x *TestScheduler) Schedulercoord_propose_block(
 	return r, nil
 }
 
-func (x *TestScheduler) Schedulercoord_validate_block(ctx context.Context, onto proto.BlockID, proposal proto.Proposal) (proto.SchedulerValidationResult, error) {
+func (x *TestScheduler) Schedulercoord_validate_block(ctx context.Context, onto proto.BlockID, input proto.SchedulerValidationInput) (proto.SchedulerValidationResult, error) {
 
-	nomTxhs, err := xdrutil.SerializeSignedTransactionHashBatch(proposal.Transactions.Signed_hash)
+	nomTxhs, err := xdrutil.SerializeSignedTransactionHashBatch(input.Transactions.Signed_hash)
 	if err != nil {
 		return proto.SchedulerValidationResult{}, err
 	}
-	nomNDs, err := xdrutil.SerializeNondeterministicProposalDataBatch(proposal.Transactions.Nondeterministic_data)
+	nomNDs, err := xdrutil.SerializeNondeterministicProposalDataBatch(input.Transactions.Nondeterministic_data)
 	if err != nil {
 		return proto.SchedulerValidationResult{}, err
 	}
 
+	if len(nomNDs) != len(nomTxhs) {
+		return proto.SchedulerValidationResult{Outcome: proto.SchedulerValidationMalformed}, nil
+	}
 	blockID := x.generateBlockID()
 	height := x.db.CreateSnapshot(ctx, onto, blockID, proto.KBlockExecutionModeValidation)
 
@@ -224,26 +216,21 @@ func (x *TestScheduler) Schedulercoord_validate_block(ctx context.Context, onto 
 
 	storageHash := x.db.CloseSnapshot(ctx, blockID)
 
-	// recompute the post-execution header and check it agrees with the proposal
+	// Return the independently computed header to the coordinator.
 	computed := proto.ProposalHeader{
-		Network_hash:    proposal.Header.Network_hash,
-		Proposer:        proposal.Header.Proposer,
-		Block_timepoint: proposal.Header.Block_timepoint,
+		Network_hash:    input.Network_hash,
+		Proposer:        input.Context.Proposer,
+		Block_timepoint: input.Context.Block_timepoint,
 		Block_height:    height,
 		Txs_hash:        testutil.TxsHashOf(nomTxhs),
 		Storage_hash:    storageHash,
 		Events_hash:     testutil.TestEventsHash,
 	}
-	if !protoutil.HeaderEquals(&computed, &proposal.Header) {
-		return proto.SchedulerValidationResult{
-			Outcome: proto.SchedulerValidationInvalid,
-		}, nil
-	}
-
 	r := proto.SchedulerValidationResult{
 		Outcome: proto.SchedulerValidationOK,
 	}
 	*r.Block() = proto.SchedulerValidationBlock{
+		Header:   computed,
 		Block_id: blockID,
 		Signed_transactions: xdrutil.ParallelizeSignedTransactionBatch(
 			x.m,
@@ -251,6 +238,11 @@ func (x *TestScheduler) Schedulercoord_validate_block(ctx context.Context, onto 
 			txs),
 	}
 	return r, nil
+}
+
+func (x *TestScheduler) Schedulercoord_discard_block(ctx context.Context, id proto.BlockID) error {
+	x.db.DiscardSnapshot(id)
+	return nil
 }
 
 func (x *TestScheduler) Schedulercoord_commit_block(ctx context.Context, blockID proto.BlockID, value proto.ConsensusValue) (proto.SchedulerCommitOutcome, error) {

@@ -64,7 +64,7 @@ func (b *Baton) propose(
 	}
 
 	t0 := b.handler.Now()
-	result, err := b.handler.Schedulercoord_propose_block(ctx, ontoDb.Id, propCx, nil)
+	result, err := b.handler.Schedulercoord_propose_block(ctx, ontoDb.Id, propCx)
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return nil, nil, 0, err
 	}

@@ -98,8 +98,10 @@ func testHostedBootstrapMetadataWithTransactions(t *testing.T, txs ...proto.Sign
 
 type fakeHostedBootstrapCoordinator struct {
 	tip       proto.SchedulerGetTipResult
-	result    proto.SchedulerProposalResult
-	batch     proto.ProposalBatch
+	result    proto.SchedulerValidationResult
+	batch     *proto.ParallelSignedTransactionBatch
+	discarded proto.BlockID
+	input     proto.SchedulerValidationInput
 	parent    proto.BlockID
 	committed *proto.ConsensusValue
 	signaled  bool
@@ -109,13 +111,22 @@ func (x *fakeHostedBootstrapCoordinator) GetTip(context.Context) (proto.Schedule
 	return x.tip, nil
 }
 
-func (x *fakeHostedBootstrapCoordinator) Schedulercoord_propose_block(_ context.Context, parent proto.BlockID, _ proto.ProposalContext, batch proto.ProposalBatch) (proto.SchedulerProposalResult, error) {
-	x.batch, x.parent = batch, parent
+func (x *fakeHostedBootstrapCoordinator) Schedulercoord_submit_vetted(_ context.Context, _ proto.ValidatorID, batch proto.ParallelSignedTransactionBatch) error {
+	x.batch = &batch
+	return nil
+}
+func (x *fakeHostedBootstrapCoordinator) Schedulercoord_discard_block(_ context.Context, id proto.BlockID) error {
+	x.discarded = id
+	return nil
+}
+func (x *fakeHostedBootstrapCoordinator) Schedulercoord_validate_block(_ context.Context, parent proto.BlockID, input proto.SchedulerValidationInput) (proto.SchedulerValidationResult, error) {
+	x.parent = parent
+	x.input = input
 	return x.result, nil
 }
 
 func (x *fakeHostedBootstrapCoordinator) Schedulercoord_commit_block(_ context.Context, id proto.BlockID, value proto.ConsensusValue) (proto.SchedulerCommitOutcome, error) {
-	if id != x.result.Proposed_block().Block_id || x.signaled {
+	if id != x.result.Block().Block_id || x.signaled {
 		return proto.SchedulerCommitBlockNotFound, nil
 	}
 	x.committed = &value
@@ -399,16 +410,15 @@ func TestInitializeHostedBootstrapWithCoordinatorCommitsCeremonyBeforeSignal(t *
 	*tip.Db_tip() = proto.DbTip{}
 	ctl := &fakeHostedBootstrapCoordinator{
 		tip:    tip,
-		result: proto.SchedulerProposalResult{Outcome: proto.SchedulerProposalOK},
+		result: proto.SchedulerValidationResult{Outcome: proto.SchedulerValidationOK},
 	}
 	setHostedBootstrapCommitIdentity(t, metadata, tx, tip.Db_tip())
-	block := ctl.result.Proposed_block()
+	block := ctl.result.Block()
 	block.Block_id = 19
-	block.Proposal.Header = tip.Db_tip().Value.Proposal_header
-	block.Proposal.Header.Block_height = 1
+	block.Header = tip.Db_tip().Value.Proposal_header
+	block.Header.Block_height = 1
 	m := libxdr.NewXdrMarshaler()
-	block.Proposal.Transactions.Signed_hash = xdrutil.ParallelizeSignedTransactionHashBatch(m, 1, protoutil.HashSignedTxs([]proto.SignedTransaction{tx}))
-	block.Proposal.Transactions.Nondeterministic_data = xdrutil.ParallelizeNondeterministicProposalDataBatch(m, 1, []proto.NondeterministicProposalData{{}})
+	block.Signed_transactions = xdrutil.ParallelizeSignedTransactionBatch(m, 1, []proto.SignedTransaction{tx})
 
 	if err := initializeHostedBootstrapWithCoordinator(context.Background(), hostedBootstrapConfig{
 		metadataPath:            metadataPath,
@@ -455,14 +465,14 @@ func TestInitializeHostedBootstrapWithCoordinatorDoesNotSignalOnCeremonyFailure(
 	*tip.Db_tip() = proto.DbTip{}
 	ctl := &fakeHostedBootstrapCoordinator{
 		tip:    tip,
-		result: proto.SchedulerProposalResult{Outcome: proto.SchedulerProposalError},
+		result: proto.SchedulerValidationResult{Outcome: proto.SchedulerValidationInvalid},
 	}
 	err := initializeHostedBootstrapWithCoordinator(context.Background(), hostedBootstrapConfig{
 		metadataPath:            writeHostedBootstrapMetadataJSON(t, testHostedBootstrapMetadataWithTransactions(t, tx)),
 		schedulerAddress:        "127.0.0.1:8070",
 		schedulerGatewayAddress: "127.0.0.1:8075",
 	}, ctl)
-	if err == nil || !strings.Contains(err.Error(), "SchedulerProposalError") {
+	if err == nil || !strings.Contains(err.Error(), "SchedulerValidationInvalid") {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if ctl.signaled {

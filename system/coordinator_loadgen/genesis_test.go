@@ -16,7 +16,9 @@ type fakeGenesisCeremonyControl struct {
 	loadResult proto.DbSchedResult
 	loads      []proto.GenesisConfiguration
 	commit     proto.SchedulerCommitOutcome
-	batch      proto.ProposalBatch
+	batch      *proto.ParallelSignedTransactionBatch
+	discarded  proto.BlockID
+	input      proto.SchedulerValidationInput
 	parent     proto.BlockID
 	committed  *proto.ConsensusValue
 	proposed   proto.BlockID
@@ -36,15 +38,22 @@ func (f *fakeGenesisCeremonyControl) LoadGenesisConfiguration(_ context.Context,
 	return f.loadResult, nil
 }
 
-func (f *fakeGenesisCeremonyControl) Schedulercoord_propose_block(_ context.Context, parent proto.BlockID, _ proto.ProposalContext, batch proto.ProposalBatch) (proto.SchedulerProposalResult, error) {
-	f.parent, f.batch = parent, batch
-	result := proto.SchedulerProposalResult{Outcome: proto.SchedulerProposalOK}
-	block := result.Proposed_block()
+func (f *fakeGenesisCeremonyControl) Schedulercoord_submit_vetted(_ context.Context, _ proto.ValidatorID, batch proto.ParallelSignedTransactionBatch) error {
+	f.batch = &batch
+	return nil
+}
+func (f *fakeGenesisCeremonyControl) Schedulercoord_discard_block(_ context.Context, id proto.BlockID) error {
+	f.discarded = id
+	return nil
+}
+func (f *fakeGenesisCeremonyControl) Schedulercoord_validate_block(_ context.Context, parent proto.BlockID, input proto.SchedulerValidationInput) (proto.SchedulerValidationResult, error) {
+	f.parent = parent
+	f.input = input
+	result := proto.SchedulerValidationResult{Outcome: proto.SchedulerValidationOK}
+	block := result.Block()
 	block.Block_id = 12
-	block.Proposal.Header.Block_height = 1
-	m := libxdr.NewXdrMarshaler()
-	block.Proposal.Transactions.Signed_hash = xdrutil.ParallelizeSignedTransactionHashBatch(m, 1, protoutil.HashSignedTxs([]proto.SignedTransaction{{}}))
-	block.Proposal.Transactions.Nondeterministic_data = xdrutil.ParallelizeNondeterministicProposalDataBatch(m, 1, []proto.NondeterministicProposalData{{}})
+	block.Header.Block_height = 1
+	block.Signed_transactions = xdrutil.ParallelizeSignedTransactionBatch(libxdr.NewXdrMarshaler(), 1, []proto.SignedTransaction{{}})
 	return result, nil
 }
 
@@ -85,6 +94,10 @@ func TestEnsureGenesisCeremonyLoadsAndCommitsBeforeInitialization(t *testing.T) 
 	}
 	if ctl.parent != 7 || ctl.proposed != 12 || ctl.committed == nil || ctl.committed.Prev_hash != protoutil.HashValueToProto(&parent.Db_tip().Value) {
 		t.Fatal("ceremony request used the wrong parent hash")
+	}
+	records, err := xdrutil.SerializeNondeterministicProposalDataBatch(ctl.input.Transactions.Nondeterministic_data)
+	if err != nil || len(records) != 1 || records[0].Nondeterministic_bit_count != 0 || len(records[0].Nondeterministic_bits) != 0 || len(records[0].Observed_queue_entry_sequence) != 0 {
+		t.Fatalf("invalid genesis replay records %v: %v", records, err)
 	}
 	txs, err := xdrutil.SerializeSignedTransactionBatch(*ctl.batch)
 	if err != nil {
@@ -127,7 +140,7 @@ func TestGenesisRejectsDifferentTransactionsBeforeCommit(t *testing.T) {
 	tx := proto.SignedTransaction{}
 	tx.Tx.Invocation.Invoked_address[0] = 1
 	_, err := ensureGenesisCeremony(context.Background(), ctl, proto.GenesisConfiguration{}, []proto.SignedTransaction{tx})
-	if err == nil || !strings.Contains(err.Error(), "different transactions") || ctl.committed != nil {
+	if err == nil || !strings.Contains(err.Error(), "different transactions") || ctl.committed != nil || ctl.discarded != 12 {
 		t.Fatalf("unexpected result for a replaced genesis transaction: %v, committed %v", err, ctl.committed)
 	}
 }

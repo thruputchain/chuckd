@@ -40,13 +40,16 @@ func driveConn(
 				req.Reply <- Reply_Schedulercoord_submit_vetted{Err: err}
 
 			case Request_Schedulercoord_propose_block:
-				result, err := conn.Schedulercoord_propose_block(queued.Context, req.Onto, req.PropCx, req.Batch)
+				result, err := conn.Schedulercoord_propose_block(queued.Context, req.Onto, req.PropCx)
 				req.Reply <- Reply_Schedulercoord_propose_block{Result: result, Err: err}
 
 			case Request_Schedulercoord_validate_block:
-				result, err := conn.Schedulercoord_validate_block(queued.Context, req.Onto, req.Prop)
+				result, err := conn.Schedulercoord_validate_block(queued.Context, req.Onto, req.Input)
 				req.Reply <- Reply_Schedulercoord_validate_block{Result: result, Err: err}
 
+			case Request_Schedulercoord_discard_block:
+				err := conn.Schedulercoord_discard_block(queued.Context, req.ID)
+				req.Reply <- Reply_Schedulercoord_discard_block{Err: err}
 			case Request_Schedulercoord_commit_block:
 				outcome, err := conn.Schedulercoord_commit_block(queued.Context, req.ID, req.Value)
 				req.Reply <- Reply_Schedulercoord_commit_block{Outcome: outcome, Err: err}

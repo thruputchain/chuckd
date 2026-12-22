@@ -65,6 +65,30 @@ func TestValidateValueRejectsUnsupportedProtocol(t *testing.T) {
 	}
 }
 
+func TestValidationRejectsMismatchedRoots(t *testing.T) {
+	for name, change := range map[string]func(*proto.ProposalHeader){
+		"config":   func(h *proto.ProposalHeader) { h.Config_hash[0] ^= 1 },
+		"outbound": func(h *proto.ProposalHeader) { h.Outbound_hash[0] ^= 1 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, rig, baton, _ := testSetup()
+			block := rig.GenNomination(ctx, 1)
+			rig.AddTxs(ctx, protoutil.Unpack(block.Txs)...)
+			change(&block.ConsensusBasis.Value.Proposal_header)
+			result := make(chan error, 1)
+			go func() {
+				_, err := baton.validateProposal(ctx, rig.GetTip(ctx), &block.ConsensusBasis, &block.ConsensusBasis.Value)
+				result <- err
+			}()
+			_ = rig.ReceiveEvent(ctx).Event.(batonkit.EventValidating)
+			_ = rig.ReceiveEvent(ctx).Event.(batonkit.EventValidated)
+			if err := <-result; err != batonkit.ErrNotValid {
+				t.Fatalf("validation returned %v, want invalid", err)
+			}
+		})
+	}
+}
+
 // TestNominateCommit tests committing of blocks that we have nominated.
 func TestNominateCommit(t *testing.T) {
 
@@ -210,7 +234,7 @@ func TestStartRestoresNonGenesisTipWithCommittedCV(t *testing.T) {
 
 	block := rig.GenNomination(ctx, 1)
 	rig.AddTxs(ctx, protoutil.Unpack(block.Txs)...)
-	validated, err := rig.Schedulercoord_validate_block(ctx, rig.GetTip(ctx).Id, *protoutil.ProposalFromBasis(&block.ConsensusBasis))
+	validated, err := rig.Schedulercoord_validate_block(ctx, rig.GetTip(ctx).Id, protoutil.ValidationInput(&block.ConsensusBasis))
 	if err != nil {
 		t.Fatalf("validate block: %v", err)
 	}

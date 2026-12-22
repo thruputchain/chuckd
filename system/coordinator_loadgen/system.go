@@ -156,7 +156,7 @@ func ensureGenesisCeremony(
 		return false, fmt.Errorf("loadgen returned no genesis ceremony transactions")
 	}
 
-	id, value, err := coordinator.ProposeGenesis(ctx, ctl, &parent, txs)
+	id, value, err := coordinator.ExecuteGenesis(ctx, ctl, &parent, txs)
 	if err != nil {
 		return false, err
 	}

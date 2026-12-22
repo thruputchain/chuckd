@@ -64,7 +64,6 @@ type Request_Schedulercoord_propose_block struct {
 	Ctx    context.Context
 	Onto   proto.BlockID
 	PropCx proto.ProposalContext
-	Batch  proto.ProposalBatch
 }
 
 func (Request_Schedulercoord_propose_block) IsSchedCoordRequest() {}
@@ -78,7 +77,7 @@ type Request_Schedulercoord_validate_block struct {
 	Reply chan<- Reply_Schedulercoord_validate_block
 	Ctx   context.Context
 	Onto  proto.BlockID
-	Prop  proto.Proposal
+	Input proto.SchedulerValidationInput
 }
 
 func (Request_Schedulercoord_validate_block) IsSchedCoordRequest() {}
@@ -87,6 +86,15 @@ type Reply_Schedulercoord_validate_block struct {
 	Result proto.SchedulerValidationResult
 	Err    error
 }
+
+type Request_Schedulercoord_discard_block struct {
+	Reply chan<- Reply_Schedulercoord_discard_block
+	ID    proto.BlockID
+}
+
+func (Request_Schedulercoord_discard_block) IsSchedCoordRequest() {}
+
+type Reply_Schedulercoord_discard_block struct{ Err error }
 
 type Request_Schedulercoord_commit_block struct {
 	Reply chan<- Reply_Schedulercoord_commit_block
