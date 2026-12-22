@@ -472,8 +472,8 @@ func commitHostedBootstrap(ctx context.Context, cfg hostedBootstrapConfig, sched
 		return fmt.Errorf("hosted bootstrap requires exactly one initialization transaction, got %d", len(txs))
 	}
 
-	committedValue := &tip.Db_tip().Value
-	switch height := protoutil.ValueHeight(committedValue); height {
+	currentValue := &tip.Db_tip().Value
+	switch height := protoutil.ValueHeight(currentValue); height {
 	case 0:
 		id, value, err := coordinator.ExecuteGenesis(ctx, scheduler, tip.Db_tip(), txs)
 		if err != nil {
@@ -485,9 +485,9 @@ func commitHostedBootstrap(ctx context.Context, cfg hostedBootstrapConfig, sched
 		if err := coordinator.CommitBlock(ctx, scheduler, id, value); err != nil {
 			return err
 		}
-		committedValue = value
+		currentValue = value
 	case 1:
-		if err := validateHostedBootstrapValue(metadata, txs[0], committedValue); err != nil {
+		if err := validateHostedBootstrapValue(metadata, txs[0], currentValue); err != nil {
 			return fmt.Errorf("recovering hosted bootstrap genesis ceremony: %w", err)
 		}
 		liblog.Infof(ctx, "hosted bootstrap genesis ceremony is already committed")
@@ -495,7 +495,7 @@ func commitHostedBootstrap(ctx context.Context, cfg hostedBootstrapConfig, sched
 		return fmt.Errorf("hosted bootstrap must run at height 0 or recover height 1; scheduler is already at height %d", height)
 	}
 
-	valueHash := protoutil.HashValueToProto(committedValue)
+	valueHash := protoutil.HashValueToProto(currentValue)
 	commit := hostedBootstrapCommit{Height: 1, ValueHash: encoding.Base58(valueHash[:])}
 
 	manifestHash, err := writeHostedRuntimeManifest(metadata, cfg, commit)

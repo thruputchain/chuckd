@@ -25,6 +25,7 @@ func ProposalValue(parent *proto.ConsensusValue, proposal *proto.Proposal) *prot
 		Prev_hash:         HashValueToProto(parent),
 		Proposal_header:   proposal.Header,
 		Proposal_txs_hash: HashProposalTxsFast(&proposal.Transactions),
+		Upgrades:          nil, // Reserved for future protocol upgrades.
 	}
 }
 
