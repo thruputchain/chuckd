@@ -32,7 +32,7 @@ func TestSendReceiveTransmission(t *testing.T) {
 
 	ctx := context.Background()
 	cfg := proto.DogwoodConfig{
-		Route_count:             7,
+		Route_count:             proto.KDogwoodMaxRoutes + 1,
 		Route_time_to_live_msec: 60e3, // 1 minute
 		Route_max_latency_msec:  200,  // 200 msec
 		//

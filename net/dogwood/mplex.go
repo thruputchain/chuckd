@@ -3,6 +3,7 @@ package dogwood
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/thruputchain/chuckd/net/router"
 	"github.com/thruputchain/chuckd/util/dogwoodutil"
@@ -71,7 +72,9 @@ func (x *Multiplex) DisseminateRoutes(ctx context.Context, ts []*dogwoodutil.Tre
 	for i := range rs {
 		rs[i] = ts[i].Encode()
 	}
-	x.sendRouting(ctx, proto.DogwoodRouting{Routes: rs})
+	for routes := range slices.Chunk(rs, proto.KDogwoodMaxRoutes) {
+		x.sendRouting(ctx, proto.DogwoodRouting{Routes: routes})
+	}
 }
 
 func (x *Multiplex) sendRouting(ctx context.Context, routing proto.DogwoodRouting) {
